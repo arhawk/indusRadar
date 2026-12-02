@@ -131,19 +131,40 @@ def _coerce_event(item: dict[str, Any], idx: int, docs: list[RawDocumentRow]) ->
     level = str(item.get("evidence_level") or "D")
     if level not in "ABCDE":
         level = "D"
+    direction = str(item.get("direction") or "uncertain").lower()
+    if direction not in {"positive", "negative", "neutral", "mixed", "uncertain"}:
+        direction = "uncertain"
+    horizon = str(item.get("impact_horizon") or "unknown").lower()
+    if horizon not in {"immediate", "short_term", "medium_term", "long_term", "unknown"}:
+        horizon = "unknown"
     return Event(
         event_id=str(item.get("event_id") or f"EVT-{idx:04d}"),
         title=str(item.get("title") or "未命名事件"),
         summary=str(item.get("summary") or ""),
         event_date=None,
-        topics=list(item.get("topics") or []),
-        entities=list(item.get("entities") or []),
-        direction=str(item.get("direction") or "uncertain"),
-        impact_horizon=str(item.get("impact_horizon") or "unknown"),
+        topics=_as_str_list(item.get("topics")),
+        entities=_as_str_list(item.get("entities")),
+        direction=direction,
+        impact_horizon=horizon,
         evidence_level=EvidenceLevel(level),
         evidence=evidence,
-        open_questions=list(item.get("open_questions") or []),
+        open_questions=_as_str_list(item.get("open_questions")),
     )
+
+
+def _as_str_list(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        return [str(raw)]
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("entity") or item.get("id")
+            out.append(str(name or item))
+        else:
+            out.append(str(item))
+    return out
 
 
 def _upsert_event(
