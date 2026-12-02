@@ -1,0 +1,90 @@
+"""Load and lightly validate YAML configuration."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class EquityConfig(BaseModel):
+    symbol: str
+    name: str
+    market: str
+    enabled: bool = True
+
+
+class EntityConfig(BaseModel):
+    name: str
+    entity_type: str = "unknown"
+    aliases: list[str] = Field(default_factory=list)
+    ticker: str = ""
+    tracking_mode: str = "news_only"
+    enabled: bool = True
+    note: str | None = None
+
+
+class TopicConfig(BaseModel):
+    id: str
+    name: str
+    keywords: list[str] = Field(default_factory=list)
+
+
+class WatchlistConfig(BaseModel):
+    market_data_policy: dict[str, Any] = Field(default_factory=dict)
+    markets: dict[str, Any] = Field(default_factory=dict)
+    entities: list[EntityConfig] = Field(default_factory=list)
+    topics: list[TopicConfig] = Field(default_factory=list)
+    investor_notes: list[dict[str, Any]] = Field(default_factory=list)
+
+    def enabled_equities(self) -> list[EquityConfig]:
+        raw = (self.markets or {}).get("equities") or []
+        return [EquityConfig.model_validate(item) for item in raw if item.get("enabled", True)]
+
+
+class SourceConfig(BaseModel):
+    source_id: str
+    name: str
+    source_category: str | None = None
+    source_type: str | None = None
+    publisher: str | None = None
+    access_method: str | None = None
+    base_url: str = ""
+    cost_tier: str = "free"
+    requires_api_key: bool = False
+    trust_tier: str = "C"
+    evidence_tier_default: str = "C"
+    availability_status: str = "testing"
+    enabled: bool = False
+    fallback_source_ids: list[str] = Field(default_factory=list)
+    rate_limit_per_minute: int = 10
+    language: str | None = None
+    coverage: list[str] = Field(default_factory=list)
+    notes: str | None = None
+
+
+class SourcesFile(BaseModel):
+    llm: dict[str, Any] = Field(default_factory=dict)
+    schedule: dict[str, Any] = Field(default_factory=dict)
+    sources: list[SourceConfig] = Field(default_factory=list)
+
+
+def _load_yaml(path: Path | str) -> dict[str, Any]:
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Config not found: {p}")
+    with p.open(encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Config root must be a mapping: {p}")
+    return data
+
+
+def load_watchlist(path: Path | str) -> WatchlistConfig:
+    return WatchlistConfig.model_validate(_load_yaml(path))
+
+
+def load_sources(path: Path | str) -> SourcesFile:
+    return SourcesFile.model_validate(_load_yaml(path))

@@ -1,0 +1,167 @@
+# Tickers and entities — do not invent unverified index codes.
+# Indices stay disabled until codes are human-confirmed.
+
+market_data_policy:
+  frequency: daily_close
+  collection_buffer_minutes: 60
+  markets:
+    CN:
+      timezone: Asia/Shanghai
+    US:
+      timezone: America/New_York
+
+markets:
+  indices:
+    - id: nasdaq_composite
+      name: 纳斯达克综合指数
+      ticker: ""
+      market: US
+      enabled: false
+      note: "待确认供应商代码"
+    - id: sox
+      name: 费城半导体指数
+      ticker: ""
+      market: US
+      enabled: false
+      note: "待确认供应商代码"
+    - id: cn_semiconductor
+      name: A股半导体指数
+      ticker: ""
+      market: CN
+      enabled: false
+      note: "待确认指数口径与供应商代码"
+    - id: cn_optical_module
+      name: 光模块自定义篮子
+      ticker: ""
+      market: CN
+      enabled: false
+      note: "无官方指数时用配置化篮子；不得称为官方指数"
+
+  equities:
+    - symbol: NVDA
+      name: NVIDIA
+      market: US
+      enabled: true
+    - symbol: AMD
+      name: AMD
+      market: US
+      enabled: true
+    - symbol: AVGO
+      name: Broadcom
+      market: US
+      enabled: true
+    - symbol: MSFT
+      name: Microsoft
+      market: US
+      enabled: true
+    - symbol: AMZN
+      name: Amazon
+      market: US
+      enabled: true
+    - symbol: GOOGL
+      name: Alphabet
+      market: US
+      enabled: true
+    - symbol: META
+      name: Meta
+      market: US
+      enabled: true
+
+entities:
+  - name: 新凯来
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 寅谱
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 算苗
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 东方泛芯
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 熹联
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 他山
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 九州一轨
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 华威科
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 晶正
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 珠海华芯
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+
+topics:
+  - id: ai_compute
+    name: AI算力与云厂商资本开支
+    keywords: ["AI算力", "GPU", "数据中心", "CapEx", "资本开支", "AI服务器"]
+  - id: optical
+    name: 光模块与光芯片
+    keywords: ["800G", "1.6T", "光模块", "光芯片", "硅光", "CPO"]
+  - id: hbm_packaging
+    name: HBM与先进封测
+    keywords: ["HBM", "HBM3E", "HBM4", "先进封装", "CoWoS", "封测"]
+  - id: equipment
+    name: 半导体设备与材料
+    keywords: ["半导体设备", "刻蚀", "薄膜沉积", "光刻", "量测", "出口管制", "国产替代"]
+  - id: ai_storage
+    name: AI SSD与推理算力
+    keywords: ["AI SSD", "推理算力", "ASIC", "主控", "存储"]
+  - id: robotics
+    name: 机器人触觉与精密制造
+    keywords: ["机器人触觉", "力传感器", "精密制造", "灵巧手", "人形机器人"]
+
+investor_notes:
+  - id: note_geopolitics_layers
+    text: "地缘切割为分层渐进，非一键归零：高端训练链高风险，推理/本土算力/政企部署为刚性底盘。"
+    source: user_supplied_framework
+  - id: note_local_loop
+    text: "未来赛道胜负：本土刚需闭环＞海外高收入弹性。"
+    source: user_supplied_framework
+  - id: note_allocation
+    text: "一级配置原则：现金流底盘标的优先、重资产 IDM 看稼动率、北美高依赖标的控仓。"
+    source: user_supplied_framework
+  - id: note_ai_ssd
+    text: "AI SSD 不替代 GPU，是推理算力成本最优解，寅谱路线为架构级差异，非单纯存储盘。"
+    source: user_supplied_framework
+  - id: note_equipment
+    text: "设备赛道（新凯来）为最后自主底座，越紧张越刚需，短期慢、长期确定性最强。"
+    source: user_supplied_framework

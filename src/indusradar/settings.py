@@ -1,0 +1,43 @@
+"""Runtime settings from environment (DeepSeek pattern mirrors GNI, INDUSRADAR_ prefix)."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_prefix="INDUSRADAR_",
+        extra="ignore",
+    )
+
+    env: str = "dev"
+    log_level: str = "INFO"
+    timezone: str = "Asia/Shanghai"
+    database_url: str = "sqlite+pysqlite:///./data/indusradar.db"
+
+    llm_provider: str = "deepseek"
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.deepseek.com"
+    llm_model: str = "deepseek-chat"
+
+    fred_api_key: str = ""
+    market_data_api_key: str = ""
+    news_api_key: str = ""
+
+    watchlist_path: str = str(REPO_ROOT / "config" / "watchlist.yaml")
+    sources_path: str = str(REPO_ROOT / "config" / "sources.example.yaml")
+
+    @property
+    def llm_configured(self) -> bool:
+        return bool(self.llm_api_key.strip())
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

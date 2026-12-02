@@ -1,0 +1,180 @@
+# Source registry — unverified URLs stay disabled / testing.
+# Preferences: free-first, post-close; A股 AKShare, 美股 yfinance, macro FRED.
+
+llm:
+  provider: deepseek
+  model: deepseek-chat
+  base_url: https://api.deepseek.com
+  api_key_env: INDUSRADAR_LLM_API_KEY
+  temperature: 0.1
+  max_output_tokens: 5000
+
+schedule:
+  timezone: Asia/Shanghai
+  daily_cron: "30 18 * * 1-5"
+  weekly_cron: "0 10 * * 6"
+  note: "A股/美股独立收盘后再采；缓冲可配置"
+
+sources:
+  - source_id: mock_market
+    name: Mock Market (Phase 0)
+    source_category: market_data
+    source_type: market_api
+    publisher: indusRadar
+    access_method: mock
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: E
+    evidence_tier_default: E
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 60
+    language: en
+    coverage: ["mock equities"]
+    notes: "Phase 0 only; labeled provider=mock"
+
+  - source_id: mock_news
+    name: Mock News (Phase 0)
+    source_category: professional_media
+    source_type: rss
+    publisher: indusRadar
+    access_method: mock
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: E
+    evidence_tier_default: E
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 60
+    language: zh
+    coverage: ["mock headlines"]
+    notes: "Phase 0 only"
+
+  - source_id: akshare_cn_daily
+    name: AKShare A-share daily
+    source_category: market_data
+    source_type: market_api
+    publisher: AKShare / upstream sites
+    access_method: python_sdk
+    base_url: "https://akshare.akfamily.xyz/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: testing
+    enabled: false
+    fallback_source_ids: ["baostock_cn_daily"]
+    rate_limit_per_minute: 10
+    language: zh
+    coverage: ["A股日线"]
+    notes: "MVP 主候选；上游变更需监控；Phase 1 验证后启用"
+
+  - source_id: baostock_cn_daily
+    name: BaoStock A-share daily
+    source_category: market_data
+    source_type: market_api
+    publisher: BaoStock
+    access_method: python_sdk
+    base_url: "http://baostock.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 10
+    language: zh
+    coverage: ["A股历史日线"]
+    notes: "备用源"
+
+  - source_id: yfinance_us_daily
+    name: yfinance US daily
+    source_category: market_data
+    source_type: market_api
+    publisher: Yahoo Finance (via yfinance)
+    access_method: python_sdk
+    base_url: "https://finance.yahoo.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["美股日线"]
+    notes: "MVP 原型；条款与延迟需核验；非永久商业授权保证"
+
+  - source_id: fred_macro
+    name: FRED macro
+    source_category: macro_data
+    source_type: macro_api
+    publisher: Federal Reserve Bank of St. Louis
+    access_method: api
+    base_url: "https://fred.stlouisfed.org/"
+    cost_tier: free
+    requires_api_key: true
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 20
+    language: en
+    coverage: ["US yields", "macro series"]
+    notes: "需 INDUSRADAR_FRED_API_KEY；DXY 不可默认用 ICE；可用 FRED 广义美元并标注口径"
+
+  - source_id: sec_edgar
+    name: SEC EDGAR
+    source_category: company_filings
+    source_type: official_site
+    publisher: U.S. SEC
+    access_method: api
+    base_url: "https://www.sec.gov/edgar"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 6
+    language: en
+    coverage: ["US filings"]
+    notes: "Fair Access User-Agent 必填；Phase 1+"
+
+  - source_id: cninfo_filings
+    name: 巨潮资讯
+    source_category: company_filings
+    source_type: official_site
+    publisher: 巨潮资讯
+    access_method: web
+    base_url: "https://www.cninfo.com.cn/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 6
+    language: zh
+    coverage: ["A股公告"]
+    notes: "条款与接口可用性待验证"
+
+  - source_id: semi_news
+    name: SEMI news
+    source_category: industry_media
+    source_type: rss
+    publisher: SEMI
+    access_method: rss
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["semiconductor industry"]
+    notes: "公开新闻入口待填；付费报告不在 MVP"

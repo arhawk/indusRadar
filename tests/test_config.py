@@ -1,0 +1,21 @@
+from pathlib import Path
+
+from indusradar.config_loader import load_sources, load_watchlist
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_load_watchlist():
+    wl = load_watchlist(ROOT / "config" / "watchlist.yaml")
+    equities = wl.enabled_equities()
+    assert any(e.symbol == "NVDA" for e in equities)
+    assert len(wl.entities) >= 1
+    assert wl.investor_notes
+
+
+def test_load_sources():
+    src = load_sources(ROOT / "config" / "sources.example.yaml")
+    ids = {s.source_id for s in src.sources}
+    assert "mock_market" in ids
+    assert "akshare_cn_daily" in ids
+    assert src.llm.get("provider") == "deepseek"
