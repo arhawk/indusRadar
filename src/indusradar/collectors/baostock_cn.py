@@ -47,7 +47,7 @@ class BaoStockCNCollector(Collector[MarketObservation]):
                     start_date=start.isoformat(),
                     end_date=end.isoformat(),
                     frequency="d",
-                    adjustflag="2",  # forward adjust
+                    adjustflag="3",  # unadjusted close for daily display
                 )
                 if rs.error_code != "0":
                     continue
@@ -71,7 +71,7 @@ class BaoStockCNCollector(Collector[MarketObservation]):
                             pct_change=_num(row[7]),
                             volume=_num(row[6]),
                             currency="CNY",
-                            unit="share",
+                            unit="share_unadj",
                             provider="baostock",
                             source_id=self.source_id,
                             source_url="http://baostock.com/",

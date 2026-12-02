@@ -141,7 +141,9 @@ def _coerce_event(item: dict[str, Any], idx: int, docs: list[RawDocumentRow]) ->
         event_id=str(item.get("event_id") or f"EVT-{idx:04d}"),
         title=str(item.get("title") or "未命名事件"),
         summary=str(item.get("summary") or ""),
-        event_date=None,
+        # Keep null when materials do not confirm an event occurrence date.
+        # Never substitute published_at here.
+        event_date=_parse_optional_datetime(item.get("event_date")),
         topics=_as_str_list(item.get("topics")),
         entities=_as_str_list(item.get("entities")),
         direction=direction,
@@ -150,6 +152,26 @@ def _coerce_event(item: dict[str, Any], idx: int, docs: list[RawDocumentRow]) ->
         evidence=evidence,
         open_questions=_as_str_list(item.get("open_questions")),
     )
+
+
+def _parse_optional_datetime(raw: Any) -> datetime | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, date) and not isinstance(raw, datetime):
+        return datetime(raw.year, raw.month, raw.day, tzinfo=timezone.utc)
+    text = str(raw).strip()
+    if not text or text.lower() in {"null", "none", "n/a", "未知"}:
+        return None
+    try:
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            d = date.fromisoformat(text)
+            return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def _as_str_list(raw: Any) -> list[str]:

@@ -3,28 +3,31 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from indusradar.calendar_util import market_as_of_map
 from indusradar.config_loader import load_watchlist
 from indusradar.db.models import (
     DailyMetricRow,
-    EventRow,
     MacroObservationRow,
     MarketObservationRow,
     RawDocumentRow,
     ReportRunRow,
+    SourceHealthRow,
 )
 from indusradar.llm.deepseek import DeepSeekClient
 from indusradar.quality import allow_as_fact
+from indusradar.reports.event_window import classify_period_new, events_in_window
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
 from indusradar.settings import REPO_ROOT, Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v2"
+PROMPT_VERSION = "daily_outline_v3"
 MISSING = "暂无可靠公开数据"
+NO_NEW = "本期未发现新增可靠公开信息"
 
 # Word-template chapter order (日报部分)
 OUTLINE_ORDER = [
@@ -81,6 +84,7 @@ def build_daily_report(
 
     summary = soft.get("summary") or _default_summary(outline, trade_date)
     sections = {k: outline[k] for k in OUTLINE_ORDER if k in outline}
+    as_of = market_as_of_map(session, trade_date)
 
     report = DailyReport(
         report_id=f"daily-{trade_date.isoformat()}",
@@ -88,7 +92,7 @@ def build_daily_report(
         status="draft",
         title=f"indusRadar 日报 {trade_date.isoformat()}",
         summary=summary if isinstance(summary, str) else str(summary),
-        market_as_of={"US": trade_date.isoformat(), "CN": trade_date.isoformat()},
+        market_as_of=as_of,
         sections=sections,
         missing_fields=missing,
         evidence_index=evidence_index,
@@ -268,10 +272,10 @@ def build_outline(
         ai_idx = MISSING
         missing.append("AI算力指数")
 
-    events_rows = session.scalars(
-        select(EventRow).order_by(EventRow.created_at.desc()).limit(30)
-    ).all()
-    events = [_row_to_event(r) for r in events_rows]
+    # Event window: trade_date ± lookback using event_date (else created_at). Not "last N rows".
+    window_start = trade_date - timedelta(days=3)
+    events = events_in_window(session, window_start, trade_date, limit=40)
+    period_new, ongoing = classify_period_new(events, trade_date)
     evidence_index: list[Evidence] = []
     for e in events:
         evidence_index.extend(e.evidence)
@@ -337,6 +341,14 @@ def build_outline(
             "估值/订单/客户/产能最新变化": MISSING,
             "当日配置判断": "仅待人工审核观察，不自动给出买卖指令",
             "分标的线索": primary_hits,
+            "本期新增事件": [
+                f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in period_new[:12]
+            ]
+            or [NO_NEW],
+            "持续跟踪（窗口内非当日）": [
+                f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in ongoing[:8]
+            ]
+            or [NO_NEW],
         },
         "5_地缘风险当日观察": {
             "海外切割风险": MISSING + "（无0–10模型，不做伪精确打分）",
@@ -348,13 +360,20 @@ def build_outline(
         "6_明日重点催化与观察清单": [MISSING],
         "7_数据质量与来源": {
             "missing_fields": missing,
-            "events_count": len(events),
+            "events_in_window": len(events),
+            "period_new_events": len(period_new),
+            "market_as_of": market_as_of_map(session, trade_date),
+            "price_basis": "CN share_unadj; US yfinance auto_adjust=False (unadjusted)",
             "macro_providers": list({
-                *( [dgs2.provider] if dgs2 else [] ),
-                *( [dgs10.provider] if dgs10 else [] ),
-                *( [dollar.provider] if dollar else [] ),
+                *([dgs2.provider] if dgs2 else []),
+                *([dgs10.provider] if dgs10 else []),
+                *([dollar.provider] if dollar else []),
             }),
-            "note": "数字仅来自采集/确定性计算；产业硬核字段无公开可靠源则标注暂无可靠公开数据。",
+            "source_health": _source_health_lines(session),
+            "note": (
+                "数字仅来自采集/确定性计算；"
+                f"无公开可靠源→{MISSING}；窗口内无新增披露→{NO_NEW}。"
+            ),
         },
         "固定备注池": {
             "source": "user_supplied_framework",
@@ -382,6 +401,21 @@ def _pct(v: float | None) -> str:
     if v is None:
         return "n/a"
     return f"{v:+.2f}%"
+
+
+def _source_health_lines(session: Session) -> list[str]:
+    rows = session.scalars(select(SourceHealthRow).order_by(SourceHealthRow.source_id)).all()
+    if not rows:
+        return ["暂无采集健康记录（先运行 indusradar collect）"]
+    lines = []
+    for r in rows:
+        status = "ok" if r.ok else "FAIL"
+        err = f" | {r.error}" if r.error else ""
+        lines.append(
+            f"{r.source_id}: {status} n={r.item_count} http={r.http_status} "
+            f"checked={r.checked_at.isoformat()}{err}"
+        )
+    return lines
 
 
 def _industry_from_events(events: list[Event]) -> dict[str, Any]:

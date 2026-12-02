@@ -12,7 +12,9 @@ from indusradar.collectors.akshare_cn import AKShareCNCollector
 from indusradar.collectors.baostock_cn import BaoStockCNCollector
 from indusradar.collectors.basket import build_equal_weight_baskets
 from indusradar.collectors.fred_macro import FredMacroCollector
+from indusradar.collectors.official_policy import OfficialPolicyCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
+from indusradar.collectors.sec_filings import SecFilingsCollector
 from indusradar.collectors.yfinance_macro import YFinanceMacroCollector
 from indusradar.collectors.yfinance_us import YFinanceUSCollector
 from indusradar.config_loader import load_sources, load_watchlist
@@ -21,6 +23,7 @@ from indusradar.persist import (
     upsert_macro_observations,
     upsert_market_observations,
     upsert_news_documents,
+    upsert_source_health,
 )
 from indusradar.settings import Settings, get_settings
 
@@ -169,15 +172,55 @@ def run_collect(
         if s.source_id != "mock_news"
     )
     if rss_enabled:
-        _run_one(
+        _run_news_with_health(
             report,
             "rss_news",
-            lambda: RSSNewsCollector(sources).collect(start, end, watchlist),
-            lambda session, rows: upsert_news_documents(session, rows),
+            lambda: RSSNewsCollector(sources).collect_with_health(start, end, watchlist),
+            settings,
+        )
+
+    # Official filings / policy — gated by sources.example.yaml enabled flags.
+    # Filings/policy need a wider window than daily market bars.
+    policy_start = end - timedelta(days=90)
+    if "sec_edgar" in enabled:
+        _run_news_with_health(
+            report,
+            "sec_edgar",
+            lambda: SecFilingsCollector().collect_with_health(policy_start, end),
+            settings,
+        )
+    if (
+        "official_policy" in enabled
+        or "federal_register_bis" in enabled
+        or "bis_news_updates" in enabled
+        or "miit_electronics_policy" in enabled
+    ):
+        _run_news_with_health(
+            report,
+            "official_policy",
+            lambda: OfficialPolicyCollector().collect_with_health(policy_start, end),
             settings,
         )
 
     return report
+
+
+def _run_news_with_health(
+    report: CollectReport,
+    name: str,
+    collect_fn: Callable[[], tuple[list[Any], list[Any]]],
+    settings: Settings,
+) -> None:
+    try:
+        docs, health = collect_fn()
+        with get_session(settings) as session:
+            written = upsert_news_documents(session, docs)
+            upsert_source_health(session, health)
+        report.results.append(
+            CollectorResult(name=name, ok=True, count=len(docs), written=written)
+        )
+    except Exception as exc:  # noqa: BLE001
+        report.results.append(CollectorResult(name=name, ok=False, error=str(exc)[:300]))
 
 
 def _run_one(

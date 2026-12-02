@@ -128,3 +128,19 @@ class ReportRunRow(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     error_summary: Mapped[str | None] = mapped_column(Text)
+
+
+class SourceHealthRow(Base):
+    """Latest collect health per source_id (overwrite on each run)."""
+
+    __tablename__ = "source_health"
+    __table_args__ = (UniqueConstraint("source_id", name="uq_source_health"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    item_count: Mapped[int] = mapped_column(Integer, default=0)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    latest_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -33,12 +33,13 @@ class AKShareCNCollector(Collector[MarketObservation]):
             raise RuntimeError("AKShare daily hist API not found in installed version")
 
         for eq in equities:
+            # Unadjusted close for daily display (spec: do not mix qfq with unadj).
             df = fn(
                 symbol=_bare_code(eq.symbol),
                 period="daily",
                 start_date=start.strftime("%Y%m%d"),
                 end_date=end.strftime("%Y%m%d"),
-                adjust="qfq",
+                adjust="",
             )
             if df is None or df.empty:
                 continue
@@ -73,7 +74,7 @@ class AKShareCNCollector(Collector[MarketObservation]):
                         pct_change=_f(row, pct_col),
                         volume=_f(row, vol_col),
                         currency="CNY",
-                        unit="share",
+                        unit="share_unadj",
                         provider="akshare",
                         source_id=self.source_id,
                         source_url="https://akshare.akfamily.xyz/",

@@ -316,22 +316,99 @@ sources:
     notes: "公开 RSS 返回 403；待替代入口"
 
   - source_id: sec_edgar
-    name: SEC EDGAR
+    name: SEC EDGAR submissions
     source_category: company_filings
     source_type: official_site
     publisher: U.S. SEC
     access_method: api
-    base_url: "https://www.sec.gov/edgar"
+    base_url: "https://data.sec.gov/submissions/"
     cost_tier: free
     requires_api_key: false
     trust_tier: A
     evidence_tier_default: A
-    availability_status: testing
-    enabled: false
+    availability_status: active
+    enabled: true
     rate_limit_per_minute: 6
     language: en
-    coverage: ["US filings"]
-    notes: "本机 SSL/连通待稳定后再启用"
+    coverage: ["8-K", "10-Q", "10-K"]
+    notes: "Requires identifiable User-Agent; CIK from official company_tickers.json"
+    last_verified_at: "2026-12-02"
+
+  - source_id: federal_register_bis
+    name: Federal Register (BIS agency)
+    source_category: official_policy
+    source_type: official_site
+    publisher: Federal Register
+    access_method: api
+    base_url: "https://www.federalregister.gov/api/v1/documents.json"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["export_controls", "BIS notices"]
+    notes: "term+commerce-department filter (industry-and-security slug invalid)"
+    last_verified_at: "2026-12-02"
+
+  - source_id: bis_news_updates
+    name: BIS News & Updates
+    source_category: official_policy
+    source_type: official_site
+    publisher: U.S. Bureau of Industry and Security
+    access_method: html
+    base_url: "https://www.bis.gov/news-updates"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: unstable
+    enabled: true
+    rate_limit_per_minute: 3
+    language: en
+    coverage: ["export_controls"]
+    notes: "List HTML often lacks per-item dates; stored without inventing published_at"
+    last_verified_at: "2026-12-02"
+
+  - source_id: miit_electronics_policy
+    name: MIIT Electronics Policy
+    source_category: official_policy
+    source_type: official_site
+    publisher: Ministry of Industry and Information Technology
+    access_method: html
+    base_url: "https://www.miit.gov.cn/gyhxxhb/jgsj/dzxxsnew/zcwj/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: unstable
+    enabled: true
+    rate_limit_per_minute: 3
+    language: zh
+    coverage: ["semiconductor", "electronics_policy"]
+    notes: "Parse public list links only; sparse dated items in window"
+    last_verified_at: "2026-12-02"
+
+  - source_id: official_policy
+    name: Official policy aggregator
+    source_category: official_policy
+    source_type: official_site
+    publisher: indusRadar
+    access_method: aggregator
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 3
+    language: mixed
+    coverage: ["BIS", "Federal Register", "MIIT"]
+    notes: "Parent gate for OfficialPolicyCollector"
+    last_verified_at: "2026-12-02"
 
   - source_id: cninfo_filings
     name: 巨潮资讯
@@ -349,3 +426,4 @@ sources:
     rate_limit_per_minute: 6
     language: zh
     coverage: ["A股公告"]
+    notes: "P2 — verify stable legal access before enable"

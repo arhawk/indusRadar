@@ -5,7 +5,15 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from indusradar.db.models import MacroObservationRow, MarketObservationRow, RawDocumentRow
+from datetime import datetime, timezone
+
+from indusradar.collectors.health import SourceHealth
+from indusradar.db.models import (
+    MacroObservationRow,
+    MarketObservationRow,
+    RawDocumentRow,
+    SourceHealthRow,
+)
 from indusradar.schemas import MacroObservation, MarketObservation, NewsDocument
 
 
@@ -119,5 +127,37 @@ def upsert_news_documents(session: Session, docs: list[NewsDocument]) -> int:
             )
         )
         written += 1
+    session.flush()
+    return written
+
+
+def upsert_source_health(session: Session, rows: list[SourceHealth]) -> int:
+    written = 0
+    now = datetime.now(timezone.utc)
+    for h in rows:
+        existing = session.scalar(
+            select(SourceHealthRow).where(SourceHealthRow.source_id == h.source_id)
+        )
+        checked = h.checked_at or now
+        if existing:
+            existing.ok = h.ok
+            existing.item_count = h.item_count
+            existing.http_status = h.http_status
+            existing.error = h.error
+            existing.latest_published_at = h.latest_published_at
+            existing.checked_at = checked
+        else:
+            session.add(
+                SourceHealthRow(
+                    source_id=h.source_id,
+                    ok=h.ok,
+                    item_count=h.item_count,
+                    http_status=h.http_status,
+                    error=h.error,
+                    latest_published_at=h.latest_published_at,
+                    checked_at=checked,
+                )
+            )
+            written += 1
     session.flush()
     return written

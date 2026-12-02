@@ -10,13 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from indusradar.config_loader import load_watchlist
-from indusradar.db.models import DailyMetricRow, EventRow, MacroObservationRow, ReportRunRow
+from indusradar.db.models import DailyMetricRow, MacroObservationRow, ReportRunRow
 from indusradar.llm.deepseek import DeepSeekClient
-from indusradar.reports.daily import MISSING, _row_to_event
+from indusradar.reports.daily import MISSING, NO_NEW
+from indusradar.reports.event_window import events_in_window
 from indusradar.schemas import Evidence, WeeklyReport
-from indusradar.settings import REPO_ROOT, Settings, get_settings
+from indusradar.settings import Settings, get_settings
 
-PROMPT_VERSION = "weekly_outline_v2"
+PROMPT_VERSION = "weekly_outline_v3"
 
 OUTLINE_ORDER = [
     "1_本周一句话定量总结",
@@ -62,7 +63,7 @@ def build_weekly_report(
             DailyMetricRow.trade_date <= end,
         )
     ).all()
-    events = [_row_to_event(r) for r in session.scalars(select(EventRow).limit(50)).all()]
+    events = events_in_window(session, start, end, limit=80)
 
     by_sym: dict[tuple[str, str], list[DailyMetricRow]] = {}
     for m in metrics:
@@ -213,7 +214,8 @@ def build_weekly_report(
             "催化/利空": [
                 f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in events[:8]
             ]
-            or [MISSING],
+            or [NO_NEW],
+            "本周事件数": len(events),
             "下周支撑压力位": MISSING,
             "配置评级": "仅待人工审核，不自动评级",
         },

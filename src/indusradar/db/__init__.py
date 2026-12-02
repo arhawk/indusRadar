@@ -5,6 +5,7 @@ from indusradar.db.models import (
     MarketObservationRow,
     RawDocumentRow,
     ReportRunRow,
+    SourceHealthRow,
 )
 from indusradar.db.session import get_engine, get_session, init_db
 
@@ -15,6 +16,7 @@ __all__ = [
     "MarketObservationRow",
     "RawDocumentRow",
     "ReportRunRow",
+    "SourceHealthRow",
     "get_engine",
     "get_session",
     "init_db",
