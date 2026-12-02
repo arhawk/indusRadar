@@ -330,7 +330,7 @@ def build_outline(
                     else MISSING
                 ),
                 "AI算力指数": ai_idx,
-                "北向净流入/流出": MISSING,
+                "北向净流入/流出": _fmt_hsgt_north(session, trade_date, missing),
             },
         },
         "3_产业当日真实数据": _industry_from_events(events),
@@ -401,6 +401,68 @@ def _pct(v: float | None) -> str:
     if v is None:
         return "n/a"
     return f"{v:+.2f}%"
+
+
+def _macro_on(
+    session: Session, series_id: str, trade_date: date, *, providers: tuple[str, ...] | None = None
+) -> MacroObservationRow | None:
+    q = (
+        select(MacroObservationRow)
+        .where(
+            MacroObservationRow.series_id == series_id,
+            MacroObservationRow.observation_date == trade_date,
+        )
+        .order_by(MacroObservationRow.fetched_at.desc())
+    )
+    rows = list(session.scalars(q).all())
+    if providers:
+        for pref in providers:
+            for row in rows:
+                if row.provider == pref:
+                    return row
+    return rows[0] if rows else None
+
+
+def _yi_from_wan(value: float) -> str:
+    """Format 万元 → 亿元 with sign."""
+    yi = value / 10_000.0
+    return f"{yi:+.2f}亿" if yi != 0 else "0.00亿"
+
+
+def _fmt_hsgt_north(session: Session, trade_date: date, missing: list[str]) -> str:
+    """Surface East Money northbound close figures; never invent net inflow."""
+    net = _macro_on(
+        session, "HSGT_NORTH_NET", trade_date, providers=("eastmoney_hsgt",)
+    )
+    north_deal = _macro_on(
+        session, "HSGT_NORTH_DEAL_AMT", trade_date, providers=("eastmoney_hsgt",)
+    )
+    sh_deal = _macro_on(
+        session, "HSGT_SH_DEAL_AMT", trade_date, providers=("eastmoney_hsgt",)
+    )
+    sz_deal = _macro_on(
+        session, "HSGT_SZ_DEAL_AMT", trade_date, providers=("eastmoney_hsgt",)
+    )
+    if not any((net, north_deal, sh_deal, sz_deal)):
+        missing.append("北向净流入/流出")
+        return MISSING
+
+    parts: list[str] = []
+    if net is not None:
+        parts.append(f"净买入={_yi_from_wan(float(net.value))}({net.unit})")
+    else:
+        parts.append("净买入=停披(交易所约2024-08起不再披露日频净流入，非估算)")
+
+    if north_deal is not None:
+        parts.append(f"北向成交额={_yi_from_wan(float(north_deal.value)).lstrip('+')}")
+    if sh_deal is not None:
+        parts.append(f"沪股通成交={_yi_from_wan(float(sh_deal.value)).lstrip('+')}")
+    if sz_deal is not None:
+        parts.append(f"深股通成交={_yi_from_wan(float(sz_deal.value)).lstrip('+')}")
+
+    provider = (net or north_deal or sh_deal or sz_deal).provider  # type: ignore[union-attr]
+    parts.append(f"{provider} asof={trade_date.isoformat()}")
+    return " | ".join(parts)
 
 
 def _source_health_lines(session: Session) -> list[str]:

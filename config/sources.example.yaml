@@ -141,6 +141,30 @@ sources:
     coverage: ["2YY=F≈2Y", "^TNX≈10Y", "DX-Y.NYB≈USD index"]
     notes: "FRED 不可用时的代理；报告中必须标注 proxy，非 ICE DXY / 非 FRED 官方"
 
+  - source_id: eastmoney_hsgt
+    name: East Money HSGT close summary
+    source_category: market_data
+    source_type: market_api
+    publisher: East Money (东方财富)
+    access_method: http_api
+    base_url: "https://data.eastmoney.com/hsgt/index.html"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 20
+    language: zh
+    coverage:
+      - "HSGT_NORTH_DEAL_AMT"
+      - "HSGT_SH_DEAL_AMT"
+      - "HSGT_SZ_DEAL_AMT"
+      - "HSGT_NORTH_NET (仅API仍返回时)"
+    notes: >-
+      RPT_MUTUAL_DEAL_HISTORY + push2 kamt 收盘汇总；金额万元。
+      北向净买入约2024-08起停披，缺净流入时只报成交额，禁止估算。
+
   - source_id: eetimes_rss
     name: EE Times RSS
     source_category: industry_media

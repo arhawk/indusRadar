@@ -43,6 +43,7 @@ Viewer **Reports** tab lists files, previews Markdown, and offers Markdown / PDF
 | 0 Skeleton / mock / doctor / viewer | Done |
 | 1 Real collectors (yfinance, AKShare/BaoStock, FRED, RSS) | Done (verified live; AKShare often rate-limited → BaoStock) |
 | 1b Official SEC / FR-BIS / MIIT / BIS HTML | Done (live collect 2026-12-02; see source_health) |
+| 1c 北向收盘汇总 (East Money HSGT history + kamt) | Done (deal amt always; net only when API returns) |
 | 2 Metrics + DeepSeek events + quality gates | Done |
 | 3 Daily DOCX/Markdown | Done (template slots; missing ≠ LLM fill) |
 | 4 Weekly + cron hint | Done |

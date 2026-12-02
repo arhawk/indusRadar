@@ -16,6 +16,7 @@
 | 美股个股、指数、ETF 日线 | `yfinance_us.py` | 已有；当前也通过 Yahoo ticker 拉取 A 股 ETF 代理 |
 | 光模块自定义等权篮子 | `basket.py` | 已有，依赖成分股行情 |
 | 美国利率、美元广义指数 | `fred_macro.py` | 已有，使用 FRED CSV；DTWEXBGS 不是 ICE DXY |
+| 北向收盘汇总 | `eastmoney_hsgt.py` | 东方财富 history + kamt；成交额入库，净买入仅 API 原样 |
 | Yahoo 宏观代理 | `yfinance_macro.py` | 已有备用/代理逻辑，报告必须保留 proxy 标记 |
 | 新闻 | `rss_news.py` | 只保存 RSS 标题、摘要、链接和时间，不是全文搜索引擎 |
 | 事件抽取 | `events.py` | DeepSeek 从已采集新闻元数据抽取事件 |
@@ -68,7 +69,7 @@
 | A 股半导体/芯片 ETF | DIRECT | 当前 watchlist 的 512480、159995 Yahoo ticker | ETF 收盘和涨跌；注明代理属性 | 不需要 |
 | 光模块自定义篮子 | DERIVED | 当前 basket.py 的成分股行情 | 等权指数/日变化；记录成分与权重 | 不需要 |
 | AI 算力自建代理 | DERIVED | 当前日报 NVDA/AMD/AVGO | 固定规则计算等权收益；明确非官方指数 | 可解释，不可改数 |
-| 北向资金 | DIRECT / MANUAL_OR_PAID | 先核验交易所/官方披露或合法免费接口 | 若无稳定合法免费源，保留缺失 | 不得估算 |
+| 北向资金 | DIRECT | `eastmoney_hsgt.py`：RPT_MUTUAL_DEAL_HISTORY + kamt 收盘 | 成交额（万元）入库；净买入仅当 API 仍返回；停披后报告标注「停披」+成交额 | 不得估算净流入 |
 
 **必须修正的市场日期逻辑：**
 - CN 和 US 分别确定最近完整交易日，分别写入 `market_as_of.CN`、`market_as_of.US`。

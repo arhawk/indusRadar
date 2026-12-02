@@ -11,6 +11,7 @@ from datetime import timedelta
 from indusradar.collectors.akshare_cn import AKShareCNCollector
 from indusradar.collectors.baostock_cn import BaoStockCNCollector
 from indusradar.collectors.basket import build_equal_weight_baskets
+from indusradar.collectors.eastmoney_hsgt import EastMoneyHSGTCollector
 from indusradar.collectors.fred_macro import FredMacroCollector
 from indusradar.collectors.official_policy import OfficialPolicyCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
@@ -162,6 +163,16 @@ def run_collect(
             report,
             "yfinance_macro_proxy",
             lambda: YFinanceMacroCollector().collect(macro_start, end, watchlist),
+            lambda session, rows: upsert_macro_observations(session, rows),
+            settings,
+        )
+
+    # Northbound post-close summary (East Money history + kamt). Window = collect range.
+    if "eastmoney_hsgt" in enabled:
+        _run_one(
+            report,
+            "eastmoney_hsgt",
+            lambda: EastMoneyHSGTCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_macro_observations(session, rows),
             settings,
         )
