@@ -56,10 +56,10 @@ indusRadar/
 | Phase | Goal | Status |
 |---|---|---|
 | **0** | Skeleton, schemas, SQLite, mock collect, doctor, tiny viewer, tests | **Done** |
-| **1** | Real collectors (AKShare / BaoStock / yfinance / FRED / RSS) | In progress → Done |
-| **2** | Metrics, LLM event extraction, quality gates | Pending |
-| **3** | Daily DOCX/Markdown | Pending |
-| **4** | Weekly + schedule | Pending |
+| **1** | Real collectors (AKShare / BaoStock / yfinance / FRED / RSS) | **Done** |
+| **2** | Metrics, LLM event extraction, quality gates | **Done** |
+| **3** | Daily DOCX/Markdown | **Done** |
+| **4** | Weekly + schedule | **Done** |
 
 ## 6. Data-source preferences (locked for later phases)
 

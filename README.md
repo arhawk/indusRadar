@@ -2,8 +2,6 @@
 
 Local research assistant for compute / semiconductor / optical-module **daily & weekly** drafts. Human review required. Not investment advice; not a trading system.
 
-Phase 0 (this tree): offline skeleton — schemas, SQLite, mock collect, `doctor`, tiny Streamlit viewer.
-
 ## Setup
 
 ```bash
@@ -12,29 +10,39 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
-# Optional later: set INDUSRADAR_LLM_API_KEY for DeepSeek (same idea as GNI’s GNI_LLM_*).
+# Set INDUSRADAR_LLM_API_KEY for DeepSeek (same idea as GNI’s GNI_LLM_*).
 ```
 
-## Commands
+## Full flow
 
 ```bash
 indusradar doctor
-# or: python -m indusradar doctor
-
-indusradar collect-mock --date 2026-12-01
-indusradar viewer          # http://127.0.0.1:8501
-pytest
+indusradar collect --date 2026-12-01 --lookback 5
+indusradar metrics --date 2026-12-01
+indusradar extract-events --date 2026-12-01
+indusradar generate-daily --date 2026-12-01
+indusradar generate-weekly --week 2026-W49
+# or one-shot:
+indusradar run-daily --date 2026-12-01
+indusradar run-weekly --week 2026-W49
+indusradar cron-hint   # print crontab examples
+indusradar viewer      # http://127.0.0.1:8501
 ```
 
-## Layout
+Outputs: `output/daily/*.md|docx`, `output/weekly/*.md|docx`.
 
-- `src/indusradar/` — package
-- `config/` — watchlist + source registry
-- `docs/CURSOR_EXECUTION_PLAN.md` — confirmed plan
-- `data/` — local SQLite (gitignored)
+## Phases
+
+| Phase | Status |
+|---|---|
+| 0 Skeleton / mock / doctor / viewer | Done |
+| 1 Real collectors (yfinance, AKShare/BaoStock, FRED, RSS) | Done |
+| 2 Metrics + DeepSeek events + quality gates | Done |
+| 3 Daily DOCX/Markdown | Done |
+| 4 Weekly + cron hint | Done |
 
 ## Boundaries
 
-- Free-first data sources; post-close daily (real collectors = Phase 1).
-- LLM never invents numbers; missing → “暂无可靠公开数据”.
-- No auth in v1. No git secrets.
+- Free-first data; post-close daily. Unverified index tickers stay disabled.
+- LLM never invents numbers; missing → labeled in report.
+- No auth. Secrets only in `.env` (gitignored).

@@ -26,11 +26,9 @@ data/
 # Streamlit
 .streamlit/secrets.toml
 
-# Reports / artifacts
+# Reports / artifacts (generated only — keep src/indusradar/reports/)
 output/
-reports/
+/reports/
 *.docx
 !template_original/**/*.docx
-
-# Local env
-.env
+!src/indusradar/reports/**
