@@ -6,19 +6,21 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
+from datetime import timedelta
+
 from indusradar.collectors.akshare_cn import AKShareCNCollector
 from indusradar.collectors.baostock_cn import BaoStockCNCollector
+from indusradar.collectors.basket import build_equal_weight_baskets
 from indusradar.collectors.fred_macro import FredMacroCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
 from indusradar.collectors.yfinance_us import YFinanceUSCollector
-from indusradar.config_loader import SourcesFile, WatchlistConfig, load_sources, load_watchlist
+from indusradar.config_loader import load_sources, load_watchlist
 from indusradar.db.session import get_session, init_db
 from indusradar.persist import (
     upsert_macro_observations,
     upsert_market_observations,
     upsert_news_documents,
 )
-from indusradar.schemas import MacroObservation, MarketObservation, NewsDocument
 from indusradar.settings import Settings, get_settings
 
 
@@ -106,6 +108,34 @@ def run_collect(
             lambda: BaoStockCNCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+        )
+
+    # Equal-weight baskets from stored constituent closes (skip incomplete days).
+    days = []
+    d = start
+    while d <= end:
+        days.append(d)
+        d += timedelta(days=1)
+
+    def _basket():
+        with get_session(settings) as session:
+            rows = build_equal_weight_baskets(session, days, watchlist)
+            written = upsert_market_observations(session, rows)
+        return rows, written
+
+    try:
+        basket_rows, basket_written = _basket()
+        report.results.append(
+            CollectorResult(
+                name="basket_equal_weight",
+                ok=True,
+                count=len(basket_rows),
+                written=basket_written,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        report.results.append(
+            CollectorResult(name="basket_equal_weight", ok=False, error=str(exc)[:300])
         )
 
     if "fred_macro" in enabled:

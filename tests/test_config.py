@@ -11,6 +11,11 @@ def test_load_watchlist():
     assert any(e.symbol == "NVDA" for e in equities)
     assert len(wl.entities) >= 1
     assert wl.investor_notes
+    indices = wl.enabled_indices()
+    assert any(i.id == "nasdaq_composite" and i.ticker == "^IXIC" for i in indices)
+    assert any(i.id == "sox" and i.ticker == "^SOX" for i in indices)
+    optical = next(i for i in indices if i.id == "cn_optical_module")
+    assert optical.basket and optical.basket_method == "equal_weight"
 
 
 def test_load_sources():

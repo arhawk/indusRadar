@@ -14,28 +14,42 @@ markets:
   indices:
     - id: nasdaq_composite
       name: 纳斯达克综合指数
-      ticker: ""
+      ticker: "^IXIC"
       market: US
-      enabled: false
-      note: "待确认供应商代码"
+      enabled: true
+      note: "Yahoo verified ^IXIC"
     - id: sox
       name: 费城半导体指数
-      ticker: ""
+      ticker: "^SOX"
       market: US
-      enabled: false
-      note: "待确认供应商代码"
+      enabled: true
+      note: "Yahoo verified ^SOX (PHLX Semiconductor)"
+    - id: us_semi_etf_smh
+      name: VanEck 半导体 ETF (SMH)
+      ticker: "SMH"
+      market: US
+      enabled: true
+      note: "Liquid US semi proxy ETF — not an official exchange index"
     - id: cn_semiconductor
-      name: A股半导体指数
-      ticker: ""
+      name: A股半导体 ETF 代理 (512480)
+      ticker: "512480.SS"
       market: CN
-      enabled: false
-      note: "待确认指数口径与供应商代码"
+      enabled: true
+      note: "Yahoo 512480.SS 半导体ETF proxy for 中证全指半导体主题；非官方指数点位"
+    - id: cn_chip_etf
+      name: A股芯片 ETF 代理 (159995)
+      ticker: "159995.SZ"
+      market: CN
+      enabled: true
+      note: "Yahoo 159995.SZ 芯片ETF proxy；非官方指数点位"
     - id: cn_optical_module
-      name: 光模块自定义篮子
+      name: 光模块自定义等权篮子
       ticker: ""
       market: CN
-      enabled: false
-      note: "无官方指数时用配置化篮子；不得称为官方指数"
+      enabled: true
+      basket_method: equal_weight
+      basket: ["300308", "300502", "002281"]
+      note: "无稳定官方光模块指数；等权篮子（中际旭创/新易盛/光迅科技），不得称为官方指数"
 
   equities:
     - symbol: NVDA
@@ -77,6 +91,14 @@ markets:
       enabled: true
     - symbol: "300308"
       name: 中际旭创
+      market: CN
+      enabled: true
+    - symbol: "300502"
+      name: 新易盛
+      market: CN
+      enabled: true
+    - symbol: "002281"
+      name: 光迅科技
       market: CN
       enabled: true
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_SRC = Path(__file__).resolve().parents[2]
+# Prefer editable src layout over any stale installed copy.
+_SRC = Path(__file__).resolve().parents[2]  # .../src
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
@@ -14,6 +15,7 @@ import streamlit as st
 from sqlalchemy import select
 
 from indusradar import BRAND, __version__
+from indusradar.db import models as db_models
 from indusradar.db.models import (
     DailyMetricRow,
     EventRow,
@@ -22,6 +24,15 @@ from indusradar.db.models import (
     RawDocumentRow,
     ReportRunRow,
 )
+
+# Fail fast with a clear message if an old package shadow is loaded.
+_required = ("DailyMetricRow", "MacroObservationRow", "EventRow", "ReportRunRow")
+_missing = [n for n in _required if not hasattr(db_models, n)]
+if _missing:
+    raise ImportError(
+        f"indusradar.db.models missing {_missing}; loaded from {db_models.__file__}. "
+        "Reinstall with: pip install -e '.[dev]' and restart the viewer."
+    )
 from indusradar.db.session import get_session, init_db
 from indusradar.doctor import run_doctor
 from indusradar.settings import REPO_ROOT, get_settings

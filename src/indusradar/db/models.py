@@ -1,4 +1,4 @@
-"""SQLAlchemy models — Phase 0 subset of the architecture tables."""
+"""SQLAlchemy ORM models for market, macro, news, events, metrics, reports."""
 
 from __future__ import annotations
 

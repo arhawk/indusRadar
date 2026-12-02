@@ -123,13 +123,13 @@ sources:
     coverage: ["DGS2", "DGS10", "DTWEXBGS"]
     notes: "公开 CSV；DTWEXBGS≠ICE DXY"
 
-  - source_id: bbc_business_rss
-    name: BBC Business RSS
-    source_category: professional_media
+  - source_id: eetimes_rss
+    name: EE Times RSS
+    source_category: industry_media
     source_type: rss
-    publisher: BBC
+    publisher: EE Times
     access_method: rss
-    base_url: "https://feeds.bbci.co.uk/news/business/rss.xml"
+    base_url: "https://www.eetimes.com/feed/"
     cost_tier: free
     requires_api_key: false
     trust_tier: C
@@ -138,8 +138,93 @@ sources:
     enabled: true
     rate_limit_per_minute: 10
     language: en
-    coverage: ["business news"]
-    notes: "标题/摘要元数据；不存全文"
+    coverage: ["semiconductor", "electronics"]
+    notes: "产业媒体；标题/摘要元数据"
+
+  - source_id: semiconductor_digest_rss
+    name: Semiconductor Digest RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: Semiconductor Digest
+    access_method: rss
+    base_url: "https://www.semiconductor-digest.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["semiconductor manufacturing"]
+
+  - source_id: digitimes_rss
+    name: DIGITIMES RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: DIGITIMES
+    access_method: rss
+    base_url: "https://www.digitimes.com/rss/daily.xml"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["Asia tech supply chain", "semiconductor"]
+
+  - source_id: electronics_weekly_rss
+    name: Electronics Weekly RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: Electronics Weekly
+    access_method: rss
+    base_url: "https://www.electronicsweekly.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["electronics", "semiconductor"]
+
+  - source_id: tomshardware_rss
+    name: Tom's Hardware RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: Tom's Hardware
+    access_method: rss
+    base_url: "https://www.tomshardware.com/feeds/all"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["compute hardware", "GPU"]
+
+  - source_id: ieee_spectrum_rss
+    name: IEEE Spectrum RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: IEEE Spectrum
+    access_method: rss
+    base_url: "https://spectrum.ieee.org/feeds/feed.rss"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["engineering", "semiconductor tech"]
 
   - source_id: techcrunch_rss
     name: TechCrunch RSS
@@ -157,7 +242,7 @@ sources:
     rate_limit_per_minute: 10
     language: en
     coverage: ["tech industry"]
-    notes: "产业线索；非官方事实"
+    notes: "补充线索；非半导体专业"
 
   - source_id: cnbc_tech_rss
     name: CNBC Tech RSS
@@ -175,6 +260,42 @@ sources:
     rate_limit_per_minute: 10
     language: en
     coverage: ["tech markets"]
+
+  - source_id: bbc_business_rss
+    name: BBC Business RSS
+    source_category: professional_media
+    source_type: rss
+    publisher: BBC
+    access_method: rss
+    base_url: "https://feeds.bbci.co.uk/news/business/rss.xml"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: false
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["business news"]
+    notes: "偏宏观综合；默认关闭，优先产业媒体"
+
+  - source_id: semi_org
+    name: SEMI press
+    source_category: industry_media
+    source_type: rss
+    publisher: SEMI
+    access_method: rss
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 5
+    language: en
+    coverage: ["semiconductor equipment"]
+    notes: "公开 RSS 返回 403；待替代入口"
 
   - source_id: sec_edgar
     name: SEC EDGAR

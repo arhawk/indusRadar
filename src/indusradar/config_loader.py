@@ -16,6 +16,21 @@ class EquityConfig(BaseModel):
     enabled: bool = True
 
 
+class IndexConfig(BaseModel):
+    id: str
+    name: str
+    ticker: str = ""
+    market: str
+    enabled: bool = False
+    note: str | None = None
+    basket: list[str] = Field(default_factory=list)
+    basket_method: str | None = None  # e.g. equal_weight
+
+    def yahoo_ticker(self) -> str | None:
+        t = (self.ticker or "").strip()
+        return t or None
+
+
 class EntityConfig(BaseModel):
     name: str
     entity_type: str = "unknown"
@@ -42,6 +57,10 @@ class WatchlistConfig(BaseModel):
     def enabled_equities(self) -> list[EquityConfig]:
         raw = (self.markets or {}).get("equities") or []
         return [EquityConfig.model_validate(item) for item in raw if item.get("enabled", True)]
+
+    def enabled_indices(self) -> list[IndexConfig]:
+        raw = (self.markets or {}).get("indices") or []
+        return [IndexConfig.model_validate(item) for item in raw if item.get("enabled", False)]
 
 
 class SourceConfig(BaseModel):
