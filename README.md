@@ -29,7 +29,9 @@ indusradar cron-hint   # print crontab examples
 indusradar viewer      # http://127.0.0.1:8501
 ```
 
-Outputs: `output/daily/*.md|docx`, `output/weekly/*.md|docx`.
+Outputs: `output/daily/*.md|docx|pdf`, `output/weekly/*.md|docx|pdf`.
+Viewer **Reports** tab lists files, previews Markdown, and offers Markdown / PDF download
+(PDF via LibreOffice from DOCX when missing).
 
 ## Phases
 
