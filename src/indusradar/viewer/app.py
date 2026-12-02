@@ -56,18 +56,10 @@ st.caption(f"Local research assistant · v{__version__}")
 settings = get_settings()
 init_db(settings)
 
-tabs = st.tabs(["Status", "Market", "Macro", "News", "Events", "Reports"])
+# Market first so charts are visible on load (Status was hiding them).
+tabs = st.tabs(["Market", "Macro", "Status", "News", "Events", "Reports"])
 
 with tabs[0]:
-    report = run_doctor(settings)
-    st.write("Overall:", "OK" if report.ok else "Issues")
-    st.dataframe(
-        [{"check": c.name, "ok": c.ok, "detail": c.detail} for c in report.checks],
-        width="stretch",
-        hide_index=True,
-    )
-
-with tabs[1]:
     with get_session(settings) as session:
         rows = session.scalars(
             select(MarketObservationRow)
@@ -78,9 +70,10 @@ with tabs[1]:
         metrics = session.scalars(
             select(DailyMetricRow).order_by(DailyMetricRow.trade_date.desc()).limit(300)
         ).all()
-    if not rows:
+    if not rows and not metrics:
         st.warning("No market rows. Run: indusradar collect")
     else:
+        # Prefer daily metrics; fall back to observation pct_change for bars.
         metrics_df = pd.DataFrame(
             [
                 {
@@ -95,12 +88,28 @@ with tabs[1]:
                 for m in metrics
             ]
         ) if metrics else pd.DataFrame()
+        if metrics_df.empty and rows:
+            metrics_df = pd.DataFrame(
+                [
+                    {
+                        "date": r.trade_date,
+                        "symbol": r.symbol,
+                        "mkt": r.market,
+                        "close": r.close,
+                        "1d%": r.pct_change,
+                        "5d%": None,
+                        "provider": r.provider,
+                    }
+                    for r in rows
+                    if r.pct_change is not None or r.close is not None
+                ]
+            )
 
+        charted = False
         if not metrics_df.empty and metrics_df["1d%"].notna().any():
             latest_day = metrics_df["date"].max()
             day = metrics_df[metrics_df["date"] == latest_day].copy()
             focus = day[day["symbol"].isin(_CHART_FOCUS)].set_index("symbol")
-            # Keep watchlist order; append other symbols with 1d% after.
             ordered = [s for s in _CHART_FOCUS if s in focus.index]
             others = (
                 day[~day["symbol"].isin(_CHART_FOCUS)]
@@ -109,13 +118,13 @@ with tabs[1]:
                 .head(8)["symbol"]
                 .tolist()
             )
-            bar_syms = ordered + others
-            bar = day.set_index("symbol").reindex(bar_syms).dropna(subset=["1d%"])
+            bar = day.set_index("symbol").reindex(ordered + others).dropna(subset=["1d%"])
             if not bar.empty:
-                st.subheader(f"1d% · {latest_day.isoformat()}")
-                st.bar_chart(bar[["1d%"]], height=220)
+                st.subheader(f"1d% · {latest_day.isoformat() if hasattr(latest_day, 'isoformat') else latest_day}")
+                st.caption("Indices / NVDA / top movers — scroll if needed")
+                st.bar_chart(bar[["1d%"]], height=260)
+                charted = True
 
-            # Small close lines for focus indices/equities (last ~10 sessions).
             focus_hist = metrics_df[metrics_df["symbol"].isin(_CHART_FOCUS)].dropna(subset=["close"])
             if not focus_hist.empty:
                 pivot = (
@@ -123,53 +132,56 @@ with tabs[1]:
                     .sort_index()
                     .tail(12)
                 )
-                # Only columns with ≥2 points.
                 pivot = pivot[[c for c in _CHART_FOCUS if c in pivot.columns and pivot[c].notna().sum() >= 2]]
                 if not pivot.empty:
                     st.subheader("Close · recent sessions (focus)")
-                    st.line_chart(pivot, height=240)
+                    st.line_chart(pivot, height=260)
+                    charted = True
+        if not charted:
+            st.info("No chartable 1d%/close series yet. Run: indusradar metrics --date YYYY-MM-DD")
 
-        st.subheader("Latest observations (non-mock)")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "date": r.trade_date.isoformat(),
-                        "name": r.display_name or r.symbol,
-                        "symbol": r.symbol,
-                        "mkt": r.market,
-                        "close": r.close,
-                        "1d%": r.pct_change,
-                        "provider": r.provider,
-                    }
-                    for r in rows
-                ]
-            ),
-            width="stretch",
-            hide_index=True,
-        )
-    if metrics:
-        st.subheader("Daily metrics")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "date": m.trade_date.isoformat(),
-                        "symbol": m.symbol,
-                        "mkt": m.market,
-                        "close": m.close,
-                        "1d%": m.pct_change_1d,
-                        "5d%": m.pct_change_5d,
-                        "provider": m.provider,
-                    }
-                    for m in metrics
-                ]
-            ),
-            width="stretch",
-            hide_index=True,
-        )
+        if rows:
+            st.subheader("Latest observations (non-mock)")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "date": r.trade_date.isoformat(),
+                            "name": r.display_name or r.symbol,
+                            "symbol": r.symbol,
+                            "mkt": r.market,
+                            "close": r.close,
+                            "1d%": r.pct_change,
+                            "provider": r.provider,
+                        }
+                        for r in rows
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+        if metrics:
+            st.subheader("Daily metrics")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "date": m.trade_date.isoformat(),
+                            "symbol": m.symbol,
+                            "mkt": m.market,
+                            "close": m.close,
+                            "1d%": m.pct_change_1d,
+                            "5d%": m.pct_change_5d,
+                            "provider": m.provider,
+                        }
+                        for m in metrics
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
 
-with tabs[2]:
+with tabs[1]:
     with get_session(settings) as session:
         macros = session.scalars(
             select(MacroObservationRow)
@@ -179,7 +191,42 @@ with tabs[2]:
     if not macros:
         st.warning("No macro rows yet. Run: indusradar collect (FRED / Yahoo proxy)")
     else:
-        # Latest row per series+provider for a compact view
+        macro_df = pd.DataFrame(
+            [
+                {
+                    "date": m.observation_date,
+                    "series": m.series_id,
+                    "value": m.value,
+                    "provider": m.provider,
+                }
+                for m in macros
+            ]
+        )
+        pref = {"fred_csv": 0, "yfinance_proxy": 1}
+        macro_df["_rank"] = macro_df["provider"].map(lambda p: pref.get(p, 9))
+        macro_df = (
+            macro_df.sort_values(["series", "date", "_rank"])
+            .drop_duplicates(subset=["series", "date"], keep="first")
+            .drop(columns=["_rank"])
+        )
+        st.subheader("Macro lines (DGS2 / DGS10 / USD proxy)")
+        series_order = ["DGS2", "DGS10", "DTWEXBGS"]
+        chart_cols = st.columns(len(series_order))
+        for col, sid in zip(chart_cols, series_order):
+            sub = (
+                macro_df[macro_df["series"] == sid]
+                .sort_values("date")
+                .tail(30)
+                .set_index("date")[["value"]]
+                .rename(columns={"value": sid})
+            )
+            with col:
+                if len(sub) >= 2:
+                    st.caption(sid)
+                    st.line_chart(sub, height=200)
+                else:
+                    st.caption(f"{sid}: not enough points")
+
         latest: dict[tuple[str, str], MacroObservationRow] = {}
         for m in macros:
             latest.setdefault((m.series_id, m.provider), m)
@@ -202,43 +249,6 @@ with tabs[2]:
             width="stretch",
             hide_index=True,
         )
-
-        # Prefer FRED points when both providers exist on a date; else any.
-        macro_df = pd.DataFrame(
-            [
-                {
-                    "date": m.observation_date,
-                    "series": m.series_id,
-                    "value": m.value,
-                    "provider": m.provider,
-                }
-                for m in macros
-            ]
-        )
-        pref = {"fred_csv": 0, "yfinance_proxy": 1}
-        macro_df["_rank"] = macro_df["provider"].map(lambda p: pref.get(p, 9))
-        macro_df = (
-            macro_df.sort_values(["series", "date", "_rank"])
-            .drop_duplicates(subset=["series", "date"], keep="first")
-            .drop(columns=["_rank"])
-        )
-        series_order = ["DGS2", "DGS10", "DTWEXBGS"]
-        chart_cols = st.columns(len(series_order))
-        for col, sid in zip(chart_cols, series_order):
-            sub = (
-                macro_df[macro_df["series"] == sid]
-                .sort_values("date")
-                .tail(30)
-                .set_index("date")[["value"]]
-                .rename(columns={"value": sid})
-            )
-            with col:
-                if len(sub) >= 2:
-                    st.caption(sid)
-                    st.line_chart(sub, height=180)
-                else:
-                    st.caption(f"{sid}: not enough points")
-
         with st.expander("Full macro history (recent)", expanded=False):
             st.dataframe(
                 pd.DataFrame(
@@ -255,6 +265,16 @@ with tabs[2]:
                 width="stretch",
                 hide_index=True,
             )
+
+with tabs[2]:
+    report = run_doctor(settings)
+    st.write("Overall:", "OK" if report.ok else "Issues")
+    st.caption("Charts live under Market (1d%/close) and Macro (yields/USD).")
+    st.dataframe(
+        [{"check": c.name, "ok": c.ok, "detail": c.detail} for c in report.checks],
+        width="stretch",
+        hide_index=True,
+    )
 
 with tabs[3]:
     with get_session(settings) as session:
