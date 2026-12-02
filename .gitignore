@@ -31,3 +31,6 @@ output/
 reports/
 *.docx
 !template_original/**/*.docx
+
+# Local env
+.env

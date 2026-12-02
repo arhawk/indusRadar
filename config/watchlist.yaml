@@ -66,6 +66,19 @@ markets:
       name: Meta
       market: US
       enabled: true
+    # Public A-share semiconductors — verified listed codes (not private 观察池).
+    - symbol: "002371"
+      name: 北方华创
+      market: CN
+      enabled: true
+    - symbol: "688981"
+      name: 中芯国际
+      market: CN
+      enabled: true
+    - symbol: "300308"
+      name: 中际旭创
+      market: CN
+      enabled: true
 
 entities:
   - name: 新凯来

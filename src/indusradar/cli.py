@@ -1,4 +1,4 @@
-"""indusRadar CLI — Phase 0: doctor, mock collect, viewer."""
+"""indusRadar CLI."""
 
 from __future__ import annotations
 
@@ -12,15 +12,25 @@ from rich.console import Console
 from rich.table import Table
 
 from indusradar import BRAND
-from indusradar.collectors.mock import MockMarketCollector, MockNewsCollector
-from indusradar.config_loader import load_watchlist
+from indusradar.collectors.pipeline import run_collect
 from indusradar.db.session import get_session, init_db
 from indusradar.doctor import run_doctor
-from indusradar.persist import upsert_market_observations, upsert_news_documents
-from indusradar.settings import get_settings
+from indusradar.events import extract_events_for_date
+from indusradar.metrics import compute_daily_metrics
+from indusradar.reports.daily import build_daily_report
+from indusradar.reports.render import write_daily_artifacts, write_weekly_artifacts
+from indusradar.reports.weekly import build_weekly_report, week_id_for
+from indusradar.schedule_jobs import CRON_HINT, last_weekday, run_daily_pipeline, run_weekly_pipeline
+from indusradar.settings import REPO_ROOT, get_settings
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help=f"{BRAND} local research CLI")
 console = Console()
+
+
+def _parse_day(value: str | None) -> date:
+    if value:
+        return date.fromisoformat(value)
+    return last_weekday()
 
 
 @app.command()
@@ -40,36 +50,123 @@ def doctor() -> None:
 
 @app.command("collect-mock")
 def collect_mock(
-    trade_date: str = typer.Option(
-        None,
-        "--date",
-        help="Trade date YYYY-MM-DD (default: last weekday UTC approximation)",
-    ),
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
 ) -> None:
-    """Run offline mock market + news collectors and write SQLite."""
+    """Offline mock collectors."""
+    day = _parse_day(trade_date)
+    report = run_collect(day, day, use_mock=True)
+    _print_collect(report)
+
+
+@app.command()
+def collect(
+    trade_date: str = typer.Option(None, "--date", help="End trade date YYYY-MM-DD"),
+    lookback: int = typer.Option(7, help="Days back from end date"),
+    mock: bool = typer.Option(False, "--mock", help="Use mock collectors"),
+) -> None:
+    """Collect market / macro / news into SQLite (partial failures OK)."""
+    end = _parse_day(trade_date)
+    start = end - timedelta(days=lookback)
+    report = run_collect(start, end, use_mock=mock)
+    _print_collect(report)
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def metrics(
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
+) -> None:
+    """Compute daily metrics from stored observations."""
     settings = get_settings()
+    day = _parse_day(trade_date)
     init_db(settings)
-    watchlist = load_watchlist(settings.watchlist_path)
-
-    if trade_date:
-        day = date.fromisoformat(trade_date)
-    else:
-        day = date.today()
-        while day.weekday() >= 5:
-            day -= timedelta(days=1)
-
-    market_rows = MockMarketCollector().collect(day, day, watchlist)
-    news_rows = MockNewsCollector().collect(day, day, watchlist)
-
     with get_session(settings) as session:
-        n_m = upsert_market_observations(session, market_rows)
-        n_n = upsert_news_documents(session, news_rows)
+        n = compute_daily_metrics(session, day)
+    console.print(f"[green]{BRAND}[/green] metrics {day}: wrote/updated batch (+{n} new rows)")
 
-    console.print(
-        f"[green]{BRAND}[/green] mock collect {day.isoformat()}: "
-        f"market+={n_m} (total {len(market_rows)}), news+={n_n} (total {len(news_rows)}) "
-        f"[dim]provider=mock[/dim]"
-    )
+
+@app.command("extract-events")
+def extract_events_cmd(
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
+) -> None:
+    """DeepSeek structured event extraction from stored news."""
+    settings = get_settings()
+    if not settings.llm_configured:
+        console.print("[red]INDUSRADAR_LLM_API_KEY not set[/red]")
+        raise typer.Exit(code=1)
+    day = _parse_day(trade_date)
+    init_db(settings)
+    with get_session(settings) as session:
+        events = extract_events_for_date(session, day, settings=settings)
+    console.print(f"[green]{BRAND}[/green] events extracted: {len(events)}")
+    for e in events[:10]:
+        console.print(f"  - [{e.evidence_level.value}] {e.event_id}: {e.title}")
+
+
+@app.command("generate-daily")
+def generate_daily(
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
+    no_llm: bool = typer.Option(False, "--no-llm", help="Deterministic draft only"),
+) -> None:
+    """Generate daily Markdown + DOCX under output/daily/."""
+    settings = get_settings()
+    day = _parse_day(trade_date)
+    init_db(settings)
+    with get_session(settings) as session:
+        # ensure metrics exist
+        compute_daily_metrics(session, day)
+        report = build_daily_report(session, day, settings=settings, use_llm=not no_llm)
+        md, docx = write_daily_artifacts(report, REPO_ROOT / "output" / "daily")
+    console.print(f"[green]{BRAND}[/green] daily {report.report_id}")
+    console.print(f"  md:   {md}")
+    console.print(f"  docx: {docx}")
+    if report.missing_fields:
+        console.print(f"  missing: {', '.join(report.missing_fields)}")
+
+
+@app.command("generate-weekly")
+def generate_weekly(
+    week: str = typer.Option(None, "--week", help="YYYY-Www"),
+    no_llm: bool = typer.Option(False, "--no-llm"),
+) -> None:
+    """Generate weekly Markdown + DOCX under output/weekly/."""
+    settings = get_settings()
+    wid = week or week_id_for(last_weekday())
+    init_db(settings)
+    with get_session(settings) as session:
+        report = build_weekly_report(session, wid, settings=settings, use_llm=not no_llm)
+        md, docx = write_weekly_artifacts(report, REPO_ROOT / "output" / "weekly")
+    console.print(f"[green]{BRAND}[/green] weekly {report.report_id}")
+    console.print(f"  md:   {md}")
+    console.print(f"  docx: {docx}")
+
+
+@app.command("run-daily")
+def run_daily(
+    trade_date: str = typer.Option(None, "--date"),
+    no_llm: bool = typer.Option(False, "--no-llm"),
+) -> None:
+    """Full daily pipeline: collect → metrics → events → report."""
+    day = _parse_day(trade_date)
+    result = run_daily_pipeline(day, use_llm=not no_llm)
+    console.print(result)
+
+
+@app.command("run-weekly")
+def run_weekly(
+    week: str = typer.Option(None, "--week"),
+    no_llm: bool = typer.Option(False, "--no-llm"),
+) -> None:
+    """Weekly report pipeline."""
+    result = run_weekly_pipeline(week, use_llm=not no_llm)
+    console.print(result)
+
+
+@app.command("cron-hint")
+def cron_hint() -> None:
+    """Print example crontab lines for local scheduling."""
+    console.print(CRON_HINT)
 
 
 @app.command()
@@ -84,6 +181,8 @@ def viewer(
         "streamlit",
         "run",
         str(app_path),
+        "--server.address",
+        "127.0.0.1",
         "--server.port",
         str(port),
         "--server.headless",
@@ -91,6 +190,24 @@ def viewer(
     ]
     console.print(f"Starting {BRAND} viewer on http://127.0.0.1:{port}")
     raise typer.Exit(code=subprocess.call(cmd))
+
+
+def _print_collect(report) -> None:
+    table = Table(title=f"{BRAND} collect {report.start} → {report.end}")
+    table.add_column("Source")
+    table.add_column("OK")
+    table.add_column("Count")
+    table.add_column("Written+")
+    table.add_column("Error")
+    for r in report.results:
+        table.add_row(
+            r.name,
+            "yes" if r.ok else "NO",
+            str(r.count),
+            str(r.written),
+            r.error or "",
+        )
+    console.print(table)
 
 
 def main() -> None:

@@ -40,6 +40,65 @@ class MarketObservationRow(Base):
     is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class MacroObservationRow(Base):
+    __tablename__ = "macro_observations"
+    __table_args__ = (
+        UniqueConstraint("series_id", "observation_date", "provider", name="uq_macro_obs"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    observation_date: Mapped[date] = mapped_column(Date, nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    unit: Mapped[str] = mapped_column(String(64), nullable=False)
+    frequency: Mapped[str] = mapped_column(String(32), default="daily")
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(512))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class EventRow(Base):
+    __tablename__ = "events"
+    __table_args__ = (UniqueConstraint("event_id", name="uq_event_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    topics_json: Mapped[str] = mapped_column(Text, default="[]")
+    entities_json: Mapped[str] = mapped_column(Text, default="[]")
+    direction: Mapped[str] = mapped_column(String(32), default="uncertain")
+    impact_horizon: Mapped[str] = mapped_column(String(32), default="unknown")
+    evidence_level: Mapped[str] = mapped_column(String(8), nullable=False)
+    evidence_json: Mapped[str] = mapped_column(Text, default="[]")
+    open_questions_json: Mapped[str] = mapped_column(Text, default="[]")
+    model_name: Mapped[str | None] = mapped_column(String(128))
+    prompt_version: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    quality_flags_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
+class DailyMetricRow(Base):
+    __tablename__ = "daily_metrics"
+    __table_args__ = (
+        UniqueConstraint("symbol", "market", "trade_date", name="uq_daily_metric"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    close: Mapped[float | None] = mapped_column(Float)
+    pct_change_1d: Mapped[float | None] = mapped_column(Float)
+    pct_change_5d: Mapped[float | None] = mapped_column(Float)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class RawDocumentRow(Base):
     __tablename__ = "raw_documents"
     __table_args__ = (UniqueConstraint("content_hash", name="uq_raw_content_hash"),)

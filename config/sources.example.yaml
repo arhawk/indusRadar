@@ -1,5 +1,4 @@
-# Source registry — unverified URLs stay disabled / testing.
-# Preferences: free-first, post-close; A股 AKShare, 美股 yfinance, macro FRED.
+# Source registry — free-first. Unverified index feeds stay disabled.
 
 llm:
   provider: deepseek
@@ -17,7 +16,7 @@ schedule:
 
 sources:
   - source_id: mock_market
-    name: Mock Market (Phase 0)
+    name: Mock Market (offline)
     source_category: market_data
     source_type: market_api
     publisher: indusRadar
@@ -27,15 +26,15 @@ sources:
     requires_api_key: false
     trust_tier: E
     evidence_tier_default: E
-    availability_status: active
-    enabled: true
+    availability_status: disabled
+    enabled: false
     rate_limit_per_minute: 60
     language: en
     coverage: ["mock equities"]
-    notes: "Phase 0 only; labeled provider=mock"
+    notes: "Use --mock only"
 
   - source_id: mock_news
-    name: Mock News (Phase 0)
+    name: Mock News (offline)
     source_category: professional_media
     source_type: rss
     publisher: indusRadar
@@ -45,49 +44,11 @@ sources:
     requires_api_key: false
     trust_tier: E
     evidence_tier_default: E
-    availability_status: active
-    enabled: true
+    availability_status: disabled
+    enabled: false
     rate_limit_per_minute: 60
     language: zh
     coverage: ["mock headlines"]
-    notes: "Phase 0 only"
-
-  - source_id: akshare_cn_daily
-    name: AKShare A-share daily
-    source_category: market_data
-    source_type: market_api
-    publisher: AKShare / upstream sites
-    access_method: python_sdk
-    base_url: "https://akshare.akfamily.xyz/"
-    cost_tier: free
-    requires_api_key: false
-    trust_tier: B
-    evidence_tier_default: B
-    availability_status: testing
-    enabled: false
-    fallback_source_ids: ["baostock_cn_daily"]
-    rate_limit_per_minute: 10
-    language: zh
-    coverage: ["A股日线"]
-    notes: "MVP 主候选；上游变更需监控；Phase 1 验证后启用"
-
-  - source_id: baostock_cn_daily
-    name: BaoStock A-share daily
-    source_category: market_data
-    source_type: market_api
-    publisher: BaoStock
-    access_method: python_sdk
-    base_url: "http://baostock.com/"
-    cost_tier: free
-    requires_api_key: false
-    trust_tier: B
-    evidence_tier_default: B
-    availability_status: testing
-    enabled: false
-    rate_limit_per_minute: 10
-    language: zh
-    coverage: ["A股历史日线"]
-    notes: "备用源"
 
   - source_id: yfinance_us_daily
     name: yfinance US daily
@@ -100,30 +61,120 @@ sources:
     requires_api_key: false
     trust_tier: C
     evidence_tier_default: C
-    availability_status: testing
-    enabled: false
+    availability_status: active
+    enabled: true
     rate_limit_per_minute: 10
     language: en
     coverage: ["美股日线"]
-    notes: "MVP 原型；条款与延迟需核验；非永久商业授权保证"
+    notes: "MVP 原型；延迟数据；非永久商业授权保证"
+
+  - source_id: akshare_cn_daily
+    name: AKShare A-share daily
+    source_category: market_data
+    source_type: market_api
+    publisher: AKShare / upstream sites
+    access_method: python_sdk
+    base_url: "https://akshare.akfamily.xyz/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: unstable
+    enabled: true
+    fallback_source_ids: ["baostock_cn_daily"]
+    rate_limit_per_minute: 5
+    language: zh
+    coverage: ["A股日线"]
+    notes: "易限流；失败自动降级 BaoStock"
+
+  - source_id: baostock_cn_daily
+    name: BaoStock A-share daily
+    source_category: market_data
+    source_type: market_api
+    publisher: BaoStock
+    access_method: python_sdk
+    base_url: "http://baostock.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: zh
+    coverage: ["A股历史日线"]
+    notes: "AKShare 备用源"
 
   - source_id: fred_macro
-    name: FRED macro
+    name: FRED macro (CSV)
     source_category: macro_data
     source_type: macro_api
     publisher: Federal Reserve Bank of St. Louis
-    access_method: api
+    access_method: file_download
     base_url: "https://fred.stlouisfed.org/"
     cost_tier: free
-    requires_api_key: true
+    requires_api_key: false
     trust_tier: A
     evidence_tier_default: A
-    availability_status: testing
-    enabled: false
+    availability_status: active
+    enabled: true
     rate_limit_per_minute: 20
     language: en
-    coverage: ["US yields", "macro series"]
-    notes: "需 INDUSRADAR_FRED_API_KEY；DXY 不可默认用 ICE；可用 FRED 广义美元并标注口径"
+    coverage: ["DGS2", "DGS10", "DTWEXBGS"]
+    notes: "公开 CSV；DTWEXBGS≠ICE DXY"
+
+  - source_id: bbc_business_rss
+    name: BBC Business RSS
+    source_category: professional_media
+    source_type: rss
+    publisher: BBC
+    access_method: rss
+    base_url: "https://feeds.bbci.co.uk/news/business/rss.xml"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["business news"]
+    notes: "标题/摘要元数据；不存全文"
+
+  - source_id: techcrunch_rss
+    name: TechCrunch RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: TechCrunch
+    access_method: rss
+    base_url: "https://techcrunch.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["tech industry"]
+    notes: "产业线索；非官方事实"
+
+  - source_id: cnbc_tech_rss
+    name: CNBC Tech RSS
+    source_category: professional_media
+    source_type: rss
+    publisher: CNBC
+    access_method: rss
+    base_url: "https://www.cnbc.com/id/10001147/device/rss/rss.html"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["tech markets"]
 
   - source_id: sec_edgar
     name: SEC EDGAR
@@ -141,7 +192,7 @@ sources:
     rate_limit_per_minute: 6
     language: en
     coverage: ["US filings"]
-    notes: "Fair Access User-Agent 必填；Phase 1+"
+    notes: "本机 SSL/连通待稳定后再启用"
 
   - source_id: cninfo_filings
     name: 巨潮资讯
@@ -159,22 +210,3 @@ sources:
     rate_limit_per_minute: 6
     language: zh
     coverage: ["A股公告"]
-    notes: "条款与接口可用性待验证"
-
-  - source_id: semi_news
-    name: SEMI news
-    source_category: industry_media
-    source_type: rss
-    publisher: SEMI
-    access_method: rss
-    base_url: ""
-    cost_tier: free
-    requires_api_key: false
-    trust_tier: C
-    evidence_tier_default: C
-    availability_status: testing
-    enabled: false
-    rate_limit_per_minute: 10
-    language: en
-    coverage: ["semiconductor industry"]
-    notes: "公开新闻入口待填；付费报告不在 MVP"

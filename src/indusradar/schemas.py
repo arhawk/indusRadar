@@ -42,6 +42,20 @@ class MarketObservation(BaseModel):
     is_mock: bool = False
 
 
+class MacroObservation(BaseModel):
+    series_id: str
+    name: str
+    observation_date: date
+    value: float
+    unit: str
+    frequency: str = "daily"
+    provider: str
+    source_id: str
+    source_url: str | None = None
+    fetched_at: datetime
+    notes: str | None = None
+
+
 class SourceRecord(BaseModel):
     source_id: str
     name: str
