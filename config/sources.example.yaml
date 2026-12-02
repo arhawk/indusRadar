@@ -116,12 +116,30 @@ sources:
     requires_api_key: false
     trust_tier: A
     evidence_tier_default: A
-    availability_status: active
+    availability_status: unstable
     enabled: true
     rate_limit_per_minute: 20
     language: en
     coverage: ["DGS2", "DGS10", "DTWEXBGS"]
-    notes: "公开 CSV；DTWEXBGS≠ICE DXY"
+    notes: "公开 CSV；DTWEXBGS≠ICE DXY；网络失败时由 yfinance_macro_proxy 兜底"
+
+  - source_id: yfinance_macro_proxy
+    name: Yahoo macro proxies
+    source_category: macro_data
+    source_type: market_api
+    publisher: Yahoo Finance (via yfinance)
+    access_method: python_sdk
+    base_url: "https://finance.yahoo.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["2YY=F≈2Y", "^TNX≈10Y", "DX-Y.NYB≈USD index"]
+    notes: "FRED 不可用时的代理；报告中必须标注 proxy，非 ICE DXY / 非 FRED 官方"
 
   - source_id: eetimes_rss
     name: EE Times RSS

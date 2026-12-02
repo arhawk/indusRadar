@@ -13,6 +13,7 @@ from indusradar.collectors.baostock_cn import BaoStockCNCollector
 from indusradar.collectors.basket import build_equal_weight_baskets
 from indusradar.collectors.fred_macro import FredMacroCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
+from indusradar.collectors.yfinance_macro import YFinanceMacroCollector
 from indusradar.collectors.yfinance_us import YFinanceUSCollector
 from indusradar.config_loader import load_sources, load_watchlist
 from indusradar.db.session import get_session, init_db
@@ -138,11 +139,26 @@ def run_collect(
             CollectorResult(name="basket_equal_weight", ok=False, error=str(exc)[:300])
         )
 
+    # Macro needs a wider calendar window (yields skip weekends / publish with lag).
+    macro_start = end - timedelta(days=40)
+    fred_ok = False
     if "fred_macro" in enabled:
+        before = len(report.results)
         _run_one(
             report,
             "fred_macro",
-            lambda: FredMacroCollector().collect(start, end, watchlist),
+            lambda: FredMacroCollector().collect(macro_start, end, watchlist),
+            lambda session, rows: upsert_macro_observations(session, rows),
+            settings,
+        )
+        last = report.results[-1] if len(report.results) > before else None
+        fred_ok = bool(last and last.ok and last.count > 0)
+    # Yahoo proxies when enabled, or as fallback if FRED produced nothing.
+    if "yfinance_macro_proxy" in enabled or not fred_ok:
+        _run_one(
+            report,
+            "yfinance_macro_proxy",
+            lambda: YFinanceMacroCollector().collect(macro_start, end, watchlist),
             lambda session, rows: upsert_macro_observations(session, rows),
             settings,
         )

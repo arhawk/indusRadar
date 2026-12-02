@@ -1,7 +1,8 @@
-"""Minimal local viewer — status, market, news, events, reports."""
+"""Minimal local viewer — human-readable tables; report MD/PDF download."""
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -25,7 +26,6 @@ from indusradar.db.models import (
     ReportRunRow,
 )
 
-# Fail fast with a clear message if an old package shadow is loaded.
 _required = ("DailyMetricRow", "MacroObservationRow", "EventRow", "ReportRunRow")
 _missing = [n for n in _required if not hasattr(db_models, n)]
 if _missing:
@@ -60,27 +60,28 @@ with tabs[1]:
     with get_session(settings) as session:
         rows = session.scalars(
             select(MarketObservationRow)
+            .where(MarketObservationRow.is_mock.is_(False))
             .order_by(MarketObservationRow.trade_date.desc(), MarketObservationRow.symbol)
-            .limit(300)
+            .limit(400)
         ).all()
         metrics = session.scalars(
-            select(DailyMetricRow).order_by(DailyMetricRow.trade_date.desc()).limit(200)
+            select(DailyMetricRow).order_by(DailyMetricRow.trade_date.desc()).limit(300)
         ).all()
     if not rows:
         st.warning("No market rows. Run: indusradar collect")
     else:
-        st.subheader("Observations")
+        st.subheader("Latest observations (non-mock)")
         st.dataframe(
             pd.DataFrame(
                 [
                     {
                         "date": r.trade_date.isoformat(),
+                        "name": r.display_name or r.symbol,
                         "symbol": r.symbol,
                         "mkt": r.market,
                         "close": r.close,
-                        "pct": r.pct_change,
+                        "1d%": r.pct_change,
                         "provider": r.provider,
-                        "mock": r.is_mock,
                     }
                     for r in rows
                 ]
@@ -114,44 +115,86 @@ with tabs[2]:
         macros = session.scalars(
             select(MacroObservationRow)
             .order_by(MacroObservationRow.observation_date.desc())
-            .limit(100)
+            .limit(200)
         ).all()
     if not macros:
-        st.warning("No macro rows yet.")
+        st.warning("No macro rows yet. Run: indusradar collect (FRED / Yahoo proxy)")
     else:
+        # Latest row per series+provider for a compact view
+        latest: dict[tuple[str, str], MacroObservationRow] = {}
+        for m in macros:
+            latest.setdefault((m.series_id, m.provider), m)
+        st.subheader("Latest by series")
         st.dataframe(
             pd.DataFrame(
                 [
                     {
-                        "date": m.observation_date.isoformat(),
                         "series": m.series_id,
                         "name": m.name,
+                        "date": m.observation_date.isoformat(),
                         "value": m.value,
                         "unit": m.unit,
-                        "notes": m.notes,
+                        "provider": m.provider,
+                        "note": (m.notes or "")[:80],
                     }
-                    for m in macros
+                    for m in sorted(latest.values(), key=lambda x: x.series_id)
                 ]
             ),
             width="stretch",
             hide_index=True,
         )
+        with st.expander("Full macro history (recent)", expanded=False):
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "date": m.observation_date.isoformat(),
+                            "series": m.series_id,
+                            "value": m.value,
+                            "provider": m.provider,
+                        }
+                        for m in macros
+                    ]
+                ),
+                width="stretch",
+                hide_index=True,
+            )
 
 with tabs[3]:
     with get_session(settings) as session:
         docs = session.scalars(
-            select(RawDocumentRow).order_by(RawDocumentRow.fetched_at.desc()).limit(100)
+            select(RawDocumentRow)
+            .where(RawDocumentRow.is_mock.is_(False))
+            .order_by(RawDocumentRow.fetched_at.desc())
+            .limit(80)
         ).all()
     if not docs:
         st.warning("No news rows.")
     else:
-        for d in docs:
-            st.markdown(f"**{d.title}**" + (" · mock" if d.is_mock else ""))
-            st.caption(f"{d.publisher} · {d.source_id} · tier {d.source_tier}")
-            if d.summary:
-                st.write(d.summary[:500])
-            st.write(d.url)
-            st.divider()
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "title": d.title[:120],
+                        "publisher": d.publisher,
+                        "source": d.source_id,
+                        "tier": d.source_tier,
+                        "url": d.url,
+                    }
+                    for d in docs
+                ]
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+        with st.expander("News summaries", expanded=False):
+            for d in docs[:20]:
+                st.markdown(f"**{d.title}**")
+                st.caption(f"{d.publisher} · {d.source_id}")
+                if d.summary:
+                    st.write(d.summary[:500])
+                st.write(d.url)
+                st.divider()
 
 with tabs[4]:
     with get_session(settings) as session:
@@ -159,10 +202,37 @@ with tabs[4]:
     if not events:
         st.warning("No events. Run: indusradar extract-events")
     else:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "level": e.evidence_level,
+                        "title": e.title[:100],
+                        "direction": e.direction,
+                        "model": e.model_name,
+                        "id": e.event_id,
+                    }
+                    for e in events
+                ]
+            ),
+            width="stretch",
+            hide_index=True,
+        )
         for e in events:
-            st.markdown(f"**[{e.evidence_level}] {e.title}** (`{e.event_id}`)")
+            st.markdown(f"**[{e.evidence_level}] {e.title}**")
             st.write(e.summary)
-            st.caption(f"flags={e.quality_flags_json} model={e.model_name}")
+            with st.expander(f"Evidence / flags · {e.event_id}", expanded=False):
+                st.caption(f"model={e.model_name}")
+                try:
+                    flags = json.loads(e.quality_flags_json or "[]")
+                except json.JSONDecodeError:
+                    flags = e.quality_flags_json
+                st.write("quality_flags:", flags)
+                try:
+                    evidence = json.loads(e.evidence_json or "[]")
+                except json.JSONDecodeError:
+                    evidence = e.evidence_json
+                st.json(evidence)
             st.divider()
 
 with tabs[5]:
@@ -217,6 +287,8 @@ with tabs[5]:
         if art.md and art.md.exists():
             md_text = art.md.read_text(encoding="utf-8")
             st.markdown(md_text)
+            with st.expander("Raw Markdown source", expanded=False):
+                st.code(md_text, language="markdown")
         elif runs:
             match = next((r for r in runs if r.report_key == art.stem), None)
             if match and match.summary:
