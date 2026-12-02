@@ -38,6 +38,17 @@ from indusradar.doctor import run_doctor
 from indusradar.reports.pdf import PdfError, discover_reports, ensure_pdf
 from indusradar.settings import REPO_ROOT, get_settings
 
+# Index / focus symbols for compact charts (order = display priority).
+_CHART_FOCUS = (
+    "nasdaq_composite",
+    "sox",
+    "us_semi_etf_smh",
+    "NVDA",
+    "cn_semiconductor",
+    "cn_chip_etf",
+    "cn_optical_module",
+)
+
 st.set_page_config(page_title=BRAND, layout="wide")
 st.title(BRAND)
 st.caption(f"Local research assistant · v{__version__}")
@@ -70,6 +81,54 @@ with tabs[1]:
     if not rows:
         st.warning("No market rows. Run: indusradar collect")
     else:
+        metrics_df = pd.DataFrame(
+            [
+                {
+                    "date": m.trade_date,
+                    "symbol": m.symbol,
+                    "mkt": m.market,
+                    "close": m.close,
+                    "1d%": m.pct_change_1d,
+                    "5d%": m.pct_change_5d,
+                    "provider": m.provider,
+                }
+                for m in metrics
+            ]
+        ) if metrics else pd.DataFrame()
+
+        if not metrics_df.empty and metrics_df["1d%"].notna().any():
+            latest_day = metrics_df["date"].max()
+            day = metrics_df[metrics_df["date"] == latest_day].copy()
+            focus = day[day["symbol"].isin(_CHART_FOCUS)].set_index("symbol")
+            # Keep watchlist order; append other symbols with 1d% after.
+            ordered = [s for s in _CHART_FOCUS if s in focus.index]
+            others = (
+                day[~day["symbol"].isin(_CHART_FOCUS)]
+                .dropna(subset=["1d%"])
+                .sort_values("1d%", key=lambda s: s.abs(), ascending=False)
+                .head(8)["symbol"]
+                .tolist()
+            )
+            bar_syms = ordered + others
+            bar = day.set_index("symbol").reindex(bar_syms).dropna(subset=["1d%"])
+            if not bar.empty:
+                st.subheader(f"1d% · {latest_day.isoformat()}")
+                st.bar_chart(bar[["1d%"]], height=220)
+
+            # Small close lines for focus indices/equities (last ~10 sessions).
+            focus_hist = metrics_df[metrics_df["symbol"].isin(_CHART_FOCUS)].dropna(subset=["close"])
+            if not focus_hist.empty:
+                pivot = (
+                    focus_hist.pivot_table(index="date", columns="symbol", values="close", aggfunc="last")
+                    .sort_index()
+                    .tail(12)
+                )
+                # Only columns with ≥2 points.
+                pivot = pivot[[c for c in _CHART_FOCUS if c in pivot.columns and pivot[c].notna().sum() >= 2]]
+                if not pivot.empty:
+                    st.subheader("Close · recent sessions (focus)")
+                    st.line_chart(pivot, height=240)
+
         st.subheader("Latest observations (non-mock)")
         st.dataframe(
             pd.DataFrame(
@@ -143,6 +202,43 @@ with tabs[2]:
             width="stretch",
             hide_index=True,
         )
+
+        # Prefer FRED points when both providers exist on a date; else any.
+        macro_df = pd.DataFrame(
+            [
+                {
+                    "date": m.observation_date,
+                    "series": m.series_id,
+                    "value": m.value,
+                    "provider": m.provider,
+                }
+                for m in macros
+            ]
+        )
+        pref = {"fred_csv": 0, "yfinance_proxy": 1}
+        macro_df["_rank"] = macro_df["provider"].map(lambda p: pref.get(p, 9))
+        macro_df = (
+            macro_df.sort_values(["series", "date", "_rank"])
+            .drop_duplicates(subset=["series", "date"], keep="first")
+            .drop(columns=["_rank"])
+        )
+        series_order = ["DGS2", "DGS10", "DTWEXBGS"]
+        chart_cols = st.columns(len(series_order))
+        for col, sid in zip(chart_cols, series_order):
+            sub = (
+                macro_df[macro_df["series"] == sid]
+                .sort_values("date")
+                .tail(30)
+                .set_index("date")[["value"]]
+                .rename(columns={"value": sid})
+            )
+            with col:
+                if len(sub) >= 2:
+                    st.caption(sid)
+                    st.line_chart(sub, height=180)
+                else:
+                    st.caption(f"{sid}: not enough points")
+
         with st.expander("Full macro history (recent)", expanded=False):
             st.dataframe(
                 pd.DataFrame(
