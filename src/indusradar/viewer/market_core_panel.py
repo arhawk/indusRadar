@@ -17,6 +17,27 @@ _DOWN = "#2e7d32"
 _NEUTRAL = "#546e7a"
 _LEVEL_COLOR = {"强": _UP, "中": "#f9a825", "弱": _DOWN}
 
+# Compact Altair sizes — readable but not full-bleed dashboards.
+_CHART_WIDTH = 440
+_YIELD_HEIGHT = 148
+_SEMI_HEIGHT = 112
+_CONST_ROW_H = 26
+_CONST_MIN_H = 72
+
+
+def _show_chart(chart: alt.Chart) -> None:
+    """Render chart at fixed compact width (not stretched to full container)."""
+    chart = (
+        chart.configure_axis(labelFontSize=10, titleFontSize=11, labelLimit=90)
+        .configure_legend(labelFontSize=10, titleFontSize=11, orient="bottom")
+        .configure_title(fontSize=12, anchor="start")
+        .configure_view(strokeWidth=0)
+    )
+    # Place in a narrow column so wide layouts don't inflate the plot.
+    col, _ = st.columns([0.62, 0.38])
+    with col:
+        st.altair_chart(chart, use_container_width=True)
+
 
 def render_section2_market_core(
     session: Any,
@@ -158,16 +179,20 @@ def _region_macro(block: dict[str, Any]) -> None:
     df = pd.DataFrame(history)
     chart = (
         alt.Chart(df)
-        .mark_line(point=False)
+        .mark_line(point=False, strokeWidth=1.5)
         .encode(
-            x=alt.X("observation_date:T", title="日期"),
-            y=alt.Y("value:Q", title="收益率(%)", scale=alt.Scale(zero=False)),
+            x=alt.X("observation_date:T", title=None),
+            y=alt.Y("value:Q", title="%", scale=alt.Scale(zero=False)),
             color=alt.Color("label:N", title=""),
             tooltip=["observation_date:T", "label:N", "value:Q", "provider:N"],
         )
-        .properties(height=280, title="美债 2Y / 10Y（真实历史）")
+        .properties(
+            width=_CHART_WIDTH,
+            height=_YIELD_HEIGHT,
+            title="美债 2Y / 10Y（真实历史）",
+        )
     )
-    st.altair_chart(chart, use_container_width=True)
+    _show_chart(chart)
 
 
 def _macro_card(pack: dict[str, Any], title: str) -> None:
@@ -203,9 +228,9 @@ def _region_semi(block: dict[str, Any]) -> None:
     )
     chart = (
         alt.Chart(df)
-        .mark_bar()
+        .mark_bar(size=14)
         .encode(
-            x=alt.X("pct:Q", title="单日涨跌幅 (%)"),
+            x=alt.X("pct:Q", title="涨跌幅%"),
             y=alt.Y("label:N", sort="-x", title=""),
             color=alt.condition(
                 alt.datum.pct >= 0,
@@ -214,9 +239,9 @@ def _region_semi(block: dict[str, Any]) -> None:
             ),
             tooltip=["label", "pct", "close", "market", "trade_date", "timezone"],
         )
-        .properties(height=220)
+        .properties(width=_CHART_WIDTH, height=_SEMI_HEIGHT)
     )
-    st.altair_chart(chart, use_container_width=True)
+    _show_chart(chart)
     # Still show close + pct table for missing-aware listing of all four.
     table_rows = []
     for b in bars:
@@ -281,9 +306,9 @@ def _index_card(idx: dict[str, Any]) -> None:
     )
     chart = (
         alt.Chart(df)
-        .mark_bar()
+        .mark_bar(size=12)
         .encode(
-            x=alt.X("pct:Q", title="成分涨跌幅 (%)"),
+            x=alt.X("pct:Q", title="涨跌幅%"),
             y=alt.Y("name:N", sort="-x", title=""),
             color=alt.condition(
                 alt.datum.pct >= 0,
@@ -292,7 +317,16 @@ def _index_card(idx: dict[str, Any]) -> None:
             ),
             tooltip=["name", "pct"],
         )
-        .properties(height=max(120, 40 * len(df)))
+        .properties(
+            width=int(_CHART_WIDTH * 0.85),
+            height=max(_CONST_MIN_H, _CONST_ROW_H * len(df)),
+        )
+    )
+    # Already inside a half-width column — don't nest another shrink column.
+    chart = (
+        chart.configure_axis(labelFontSize=10, titleFontSize=11, labelLimit=100)
+        .configure_title(fontSize=12, anchor="start")
+        .configure_view(strokeWidth=0)
     )
     st.altair_chart(chart, use_container_width=True)
     if missing:
