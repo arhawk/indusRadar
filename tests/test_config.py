@@ -35,3 +35,7 @@ def test_load_sources():
     assert "Yahoo 体系备用" in chart.name
     assert "非独立交叉验证" in (chart.notes or "")
     assert src.llm.get("provider") == "deepseek"
+    assert "cninfo_filings" in ids
+    assert "ccgp_tenders" in ids
+    assert next(s for s in src.sources if s.source_id == "cninfo_filings").enabled
+    assert next(s for s in src.sources if s.source_id == "ccgp_tenders").enabled

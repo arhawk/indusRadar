@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 import httpx
 
 from indusradar.collectors.base import Collector
+from indusradar.collectors.documents import DOC_TYPE_POLICY, DocumentAdapter
 from indusradar.collectors.health import SourceHealth
 from indusradar.config_loader import WatchlistConfig
 from indusradar.schemas import NewsDocument
@@ -18,18 +19,24 @@ from indusradar.schemas import NewsDocument
 UA = "indusRadar/0.1 (+local-research; contact: local)"
 
 
-class OfficialPolicyCollector(Collector[NewsDocument]):
+class OfficialPolicyCollector(Collector[NewsDocument], DocumentAdapter):
     """Aggregates FR/BIS/MIIT into NewsDocument rows with source_id per origin."""
 
     source_id = "official_policy"
+    document_type = DOC_TYPE_POLICY
 
     def __init__(self) -> None:
         self.last_health: list[SourceHealth] = []
 
     def collect(self, start: date, end: date, config: WatchlistConfig) -> list[NewsDocument]:
-        del config
-        docs, _ = self.collect_with_health(start, end)
+        docs, _ = self.collect_documents(start, end, config)
         return docs
+
+    def collect_documents(
+        self, start: date, end: date, config: WatchlistConfig
+    ) -> tuple[list[NewsDocument], list[SourceHealth]]:
+        del config
+        return self.collect_with_health(start, end)
 
     def collect_with_health(
         self, start: date, end: date
@@ -97,14 +104,18 @@ def _federal_register_bis(
             NewsDocument(
                 title=f"[FR/BIS] {title}",
                 summary=abstract or None,
+                content=abstract or None,
+                content_excerpt=(abstract[:800] if abstract else None),
                 url=html_url,
                 publisher="Federal Register / BIS",
                 published_at=published,
                 fetched_at=fetched,
                 language="en",
                 source_id="federal_register_bis",
+                source_name="Federal Register",
                 source_tier="A",
                 source_category="official_policy",
+                document_type=DOC_TYPE_POLICY,
                 content_hash=digest,
                 is_mock=False,
             )
@@ -151,8 +162,10 @@ def _bis_news_updates(
                 fetched_at=fetched,
                 language="en",
                 source_id="bis_news_updates",
+                source_name="BIS News & Updates",
                 source_tier="A",
                 source_category="official_policy",
+                document_type=DOC_TYPE_POLICY,
                 content_hash=digest,
                 is_mock=False,
             )
@@ -212,8 +225,10 @@ def _miit_electronics_policy(
                 fetched_at=fetched,
                 language="zh",
                 source_id="miit_electronics_policy",
+                source_name="工业和信息化部",
                 source_tier="A",
                 source_category="official_policy",
+                document_type=DOC_TYPE_POLICY,
                 content_hash=digest,
                 is_mock=False,
             )

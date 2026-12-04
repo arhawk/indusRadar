@@ -11,13 +11,16 @@ import feedparser
 import httpx
 
 from indusradar.collectors.base import Collector
+from indusradar.collectors.documents import DOC_TYPE_NEWS, DocumentAdapter
 from indusradar.collectors.health import SourceHealth
 from indusradar.config_loader import SourceConfig, SourcesFile, WatchlistConfig
+from indusradar.extract.body import extract_html_body
 from indusradar.schemas import NewsDocument
 
 
-class RSSNewsCollector(Collector[NewsDocument]):
+class RSSNewsCollector(Collector[NewsDocument], DocumentAdapter):
     source_id = "rss_news"
+    document_type = DOC_TYPE_NEWS
 
     def __init__(self, sources_file: SourcesFile) -> None:
         self.sources_file = sources_file
@@ -26,6 +29,11 @@ class RSSNewsCollector(Collector[NewsDocument]):
     def collect(self, start: date, end: date, config: WatchlistConfig) -> list[NewsDocument]:
         docs, _ = self.collect_with_health(start, end, config)
         return docs
+
+    def collect_documents(
+        self, start: date, end: date, config: WatchlistConfig
+    ) -> tuple[list[NewsDocument], list[SourceHealth]]:
+        return self.collect_with_health(start, end, config)
 
     def collect_with_health(
         self, start: date, end: date, config: WatchlistConfig
@@ -78,23 +86,34 @@ class RSSNewsCollector(Collector[NewsDocument]):
                 link = (entry.get("link") or "").strip()
                 if not title or not link:
                     continue
-                summary = (entry.get("summary") or entry.get("description") or "").strip()
-                if len(summary) > 800:
+                summary_html = (entry.get("summary") or entry.get("description") or "").strip()
+                content_html = ""
+                if entry.get("content"):
+                    try:
+                        content_html = (entry.content[0].get("value") or "").strip()
+                    except (IndexError, AttributeError, TypeError, KeyError):
+                        content_html = ""
+                body = extract_html_body(content_html) or extract_html_body(summary_html)
+                summary = (extract_html_body(summary_html) or summary_html)[:800] or None
+                if summary and len(summary) >= 800:
                     summary = summary[:800] + "…"
                 digest = hashlib.sha256(link.encode()).hexdigest()
                 docs.append(
                     NewsDocument(
                         title=title,
-                        summary=summary or None,
-                        content_excerpt=None,
+                        summary=summary,
+                        content_excerpt=(body[:800] if body else None),
+                        content=body,
                         url=link,
                         publisher=src.publisher or src.name,
                         published_at=published,
                         fetched_at=fetched,
                         language=src.language,
                         source_id=src.source_id,
+                        source_name=src.name,
                         source_tier=src.evidence_tier_default or src.trust_tier or "C",
                         source_category=src.source_category or "professional_media",
+                        document_type=DOC_TYPE_NEWS,
                         content_hash=digest,
                         is_mock=False,
                     )

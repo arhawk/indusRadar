@@ -41,6 +41,16 @@ _BOARD_SENTIMENT_EXTRAS: tuple[tuple[str, str], ...] = (
     ("extreme_n", "INTEGER DEFAULT 0"),
 )
 
+_RAW_DOCUMENT_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("content", "TEXT"),
+    ("source_name", "VARCHAR(256)"),
+    ("document_type", "VARCHAR(32) DEFAULT 'news'"),
+    ("url_hash", "VARCHAR(64)"),
+    ("body_hash", "VARCHAR(64)"),
+    ("reprint_of_hash", "VARCHAR(64)"),
+    ("raw_metadata_json", "TEXT DEFAULT '{}'"),
+)
+
 
 def _ensure_sqlite_parent(url: str) -> None:
     if url.startswith("sqlite"):
@@ -87,6 +97,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         _alter_missing(conn, "daily_metrics", _DAILY_METRIC_EXTRAS)
         _alter_missing(conn, "market_observations", _MARKET_OBS_EXTRAS)
         _alter_missing(conn, "board_sentiment", _BOARD_SENTIMENT_EXTRAS)
+        _alter_missing(conn, "raw_documents", _RAW_DOCUMENT_EXTRAS)
 
 
 def _alter_missing(conn, table: str, extras: tuple[tuple[str, str], ...]) -> None:
