@@ -150,11 +150,14 @@ def test_weekly_report_reuse_and_sections(tmp_path, monkeypatch):
         )
 
         report = build_weekly_report(session, wid, settings=settings, use_llm=False)
-        assert report.prompt_version == "weekly_outline_v5"
+        assert report.prompt_version == "weekly_outline_v6"
         assert "3_细分赛道周度量化数据" in report.sections
         optical = report.sections["3_细分赛道周度量化数据"]["光模块&光芯片"]
         assert optical["800G/1.6T周度报价变化"]["status"] == "NOT_AVAILABLE"
         assert optical["北美客户砍单/延期真实比例"]["status"] == "NOT_AVAILABLE"
+        assert optical["砍单/延期事件条数"]["value"] == 0
+        assert isinstance(optical["头部厂商长协落地情况"], dict)
+        assert "event_count" in optical["头部厂商长协落地情况"]
         scenarios = report.sections["6_三大情景压力测试"]
         assert ASSUMPTION_TAG in scenarios["disclaimer"]
         assert "研究假设复核" in report.sections

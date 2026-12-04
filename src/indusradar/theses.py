@@ -2,6 +2,9 @@
 
 Fixed remark-pool notes are hypotheses — never treated as proven facts.
 Weekly review statuses: CONFIRMED / WEAKENED / INVALIDATED / UNCHANGED / NEEDS_REVIEW.
+
+Gap F deepens weekly updates: idempotent week rows, evidence refs, prior-week
+delta, confidence from evidence grades, and deterministic §8.11 cognition.
 """
 
 from __future__ import annotations
@@ -15,7 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from indusradar.config_loader import load_watchlist
-from indusradar.db.models import EventRow, ResearchThesisRow, ThesisReviewRow
+from indusradar.db.models import EventEvidenceRow, EventRow, ResearchThesisRow, ThesisReviewRow
+from indusradar.reports.status import MISSING_SOFT, NO_NEW
 from indusradar.settings import Settings, get_settings
 
 REVIEW_STATUSES = frozenset(
@@ -84,7 +88,11 @@ def review_theses_for_week(
     settings: Settings | None = None,
     use_llm: bool = False,
 ) -> list[dict[str, Any]]:
-    """Update theses against week events. Soft-fails without LLM (heuristic path)."""
+    """Update theses against week events. Soft-fails without LLM (heuristic path).
+
+    Idempotent per (thesis_id, week_id): re-running the same week updates the
+    existing ThesisReviewRow instead of appending duplicates.
+    """
     settings = settings or get_settings()
     seed_theses_from_watchlist(session, settings=settings)
     theses = list_theses(session)
@@ -99,10 +107,18 @@ def review_theses_for_week(
             llm_map = {}
 
     for th in theses:
+        prior_status = th.last_review_status
+        prior_week = _prior_review_row(session, th.thesis_id, week_id)
+        if prior_week is not None:
+            prior_status = prior_week.review_status
+
         if th.thesis_id in llm_map:
             review_status = str(llm_map[th.thesis_id].get("review_status") or "UNCHANGED")
             reason = str(llm_map[th.thesis_id].get("reason") or "")
             event_ids = list(llm_map[th.thesis_id].get("event_ids") or [])
+            # LLM may only cite events that exist in this week's window.
+            allowed = {e.event_id for e in event_rows}
+            event_ids = [eid for eid in event_ids if eid in allowed]
         else:
             review_status, reason, event_ids = _heuristic_review(th, event_rows)
 
@@ -117,9 +133,13 @@ def review_theses_for_week(
             if review_status in {"WEAKENED", "INVALIDATED"} and eid not in opposing:
                 opposing.append(eid)
 
+        evidence_refs = _evidence_refs_for_events(session, event_ids)
+        confidence = _confidence_from_events(event_rows, event_ids, review_status)
+
         th.last_review_status = review_status
         th.supporting_events_json = json.dumps(supporting, ensure_ascii=False)
         th.opposing_events_json = json.dumps(opposing, ensure_ascii=False)
+        th.confidence = confidence
         th.updated_at = now
         if review_status == "NEEDS_REVIEW":
             th.status = "UNDER_REVIEW"
@@ -128,30 +148,214 @@ def review_theses_for_week(
         elif review_status == "CONFIRMED" and th.status == "ACTIVE":
             # Keep ACTIVE until human promotes; last_review_status carries CONFIRMED.
             pass
+        elif review_status == "WEAKENED" and th.status == "CONFIRMED":
+            th.status = "UNDER_REVIEW"
 
-        session.add(
-            ThesisReviewRow(
-                thesis_id=th.thesis_id,
-                week_id=week_id,
-                review_status=review_status,
-                reason=reason[:800] if reason else None,
-                event_ids_json=json.dumps(event_ids, ensure_ascii=False),
-                created_at=now,
+        existing = session.scalar(
+            select(ThesisReviewRow).where(
+                ThesisReviewRow.thesis_id == th.thesis_id,
+                ThesisReviewRow.week_id == week_id,
             )
         )
+        if existing is not None:
+            existing.review_status = review_status
+            existing.reason = reason[:800] if reason else None
+            existing.event_ids_json = json.dumps(event_ids, ensure_ascii=False)
+            existing.created_at = now
+        else:
+            session.add(
+                ThesisReviewRow(
+                    thesis_id=th.thesis_id,
+                    week_id=week_id,
+                    review_status=review_status,
+                    reason=reason[:800] if reason else None,
+                    event_ids_json=json.dumps(event_ids, ensure_ascii=False),
+                    created_at=now,
+                )
+            )
+
+        delta = _status_delta(prior_status, review_status)
         results.append(
             {
                 "thesis_id": th.thesis_id,
                 "title": th.title,
+                "statement": th.statement,
                 "lifecycle": th.status,
                 "review_status": review_status,
+                "prior_review_status": prior_status,
+                "status_delta": delta,
                 "reason": reason,
                 "event_ids": event_ids,
-                "disclaimer": "研究假设 — 不得当作已证实事实",
+                "evidence_refs": evidence_refs,
+                "confidence": confidence,
+                "disclaimer": "研究假设 — 不得当作已证实事实；CONFIRMED≠已证实事实",
             }
         )
     session.flush()
     return results
+
+
+def build_cognition_iteration(
+    thesis_reviews: list[dict[str, Any]],
+    event_rows: list[EventRow],
+    *,
+    history_event_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """§8.11 deterministic cognition from thesis reviews + week events.
+
+    Soft LLM may elaborate empty narrative slots later; structured thesis
+    deltas and linked event IDs stay locked.
+    """
+    confirmed = [r for r in thesis_reviews if r.get("review_status") == "CONFIRMED"]
+    weakened = [
+        r for r in thesis_reviews if r.get("review_status") in {"WEAKENED", "INVALIDATED"}
+    ]
+    needs = [r for r in thesis_reviews if r.get("review_status") == "NEEDS_REVIEW"]
+    changed = [
+        r
+        for r in thesis_reviews
+        if r.get("status_delta") not in {None, "UNCHANGED", "SAME"}
+        and r.get("review_status") != "UNCHANGED"
+    ]
+
+    def _line(r: dict[str, Any]) -> str:
+        eid_s = ",".join(r.get("event_ids") or []) or "—"
+        return (
+            f"[{r.get('review_status')}] {r.get('thesis_id')}: "
+            f"{(r.get('reason') or '')[:120]} (events={eid_s})"
+        )
+
+    relative = (
+        "；".join(_line(r) for r in changed[:6])
+        if changed
+        else "本周研究假设相对上周无状态跃迁（多为 UNCHANGED）"
+    )
+    logic = (
+        "；".join(_line(r) for r in confirmed[:4])
+        if confirmed
+        else MISSING_SOFT
+    )
+    fallacy = (
+        "；".join(_line(r) for r in weakened[:4])
+        if weakened
+        else MISSING_SOFT
+    )
+    new_facts = []
+    for ev in sorted(
+        event_rows,
+        key=lambda r: (
+            r.importance_score is not None,
+            r.importance_score or -1.0,
+            (r.evidence_grade or "E5"),
+        ),
+        reverse=True,
+    )[:5]:
+        grade = ev.evidence_grade or ev.evidence_level or "?"
+        new_facts.append(f"[{grade}] {ev.title} ({ev.event_id})")
+
+    open_q = [_line(r) for r in needs[:4]] or [NO_NEW]
+
+    linked = list(history_event_ids or [])
+    for r in thesis_reviews:
+        for eid in r.get("event_ids") or []:
+            if eid not in linked:
+                linked.append(eid)
+
+    return {
+        "相对上周变化": relative,
+        "逻辑修正": logic if confirmed else "本周无假设获更多支持（非证伪）",
+        "误区修正": fallacy if weakened else "本周无假设被削弱/证伪",
+        "新产业真相": "；".join(new_facts) if new_facts else MISSING_SOFT,
+        "仍待验证": open_q,
+        "thesis_status_counts": {
+            "CONFIRMED": len(confirmed),
+            "WEAKENED": len([r for r in thesis_reviews if r.get("review_status") == "WEAKENED"]),
+            "INVALIDATED": len(
+                [r for r in thesis_reviews if r.get("review_status") == "INVALIDATED"]
+            ),
+            "UNCHANGED": len(
+                [r for r in thesis_reviews if r.get("review_status") == "UNCHANGED"]
+            ),
+            "NEEDS_REVIEW": len(needs),
+        },
+        "linked_event_ids": linked[:16],
+        "disclaimer": "认知迭代绑定 thesis_reviews + event_id；假设≠事实",
+        "_source": "thesis_registry_v1",
+    }
+
+
+def _prior_review_row(
+    session: Session, thesis_id: str, week_id: str
+) -> ThesisReviewRow | None:
+    rows = list(
+        session.scalars(
+            select(ThesisReviewRow)
+            .where(
+                ThesisReviewRow.thesis_id == thesis_id,
+                ThesisReviewRow.week_id != week_id,
+            )
+            .order_by(ThesisReviewRow.week_id.desc(), ThesisReviewRow.id.desc())
+        ).all()
+    )
+    return rows[0] if rows else None
+
+
+def _status_delta(prior: str | None, current: str) -> str:
+    if not prior or prior == current:
+        return "SAME" if prior == current else "NEW"
+    return f"{prior}→{current}"
+
+
+def _evidence_refs_for_events(
+    session: Session, event_ids: list[str], *, limit_per: int = 2
+) -> list[str]:
+    out: list[str] = []
+    for eid in event_ids[:8]:
+        links = list(
+            session.scalars(
+                select(EventEvidenceRow)
+                .where(EventEvidenceRow.event_id == eid)
+                .order_by(EventEvidenceRow.id)
+                .limit(limit_per)
+            ).all()
+        )
+        if not links:
+            out.append(f"{eid}: (no evidence link)")
+            continue
+        for lnk in links:
+            grade = lnk.evidence_grade or "?"
+            excerpt = (lnk.evidence_excerpt or "")[:60]
+            out.append(
+                f"{eid}/{lnk.document_id[:12]}… grade={grade} {excerpt}".strip()
+            )
+    return out
+
+
+def _confidence_from_events(
+    events: list[EventRow],
+    event_ids: list[str],
+    review_status: str,
+) -> float | None:
+    """Conservative 0–1 confidence from cited evidence grades. No events → None."""
+    if review_status == "UNCHANGED" or not event_ids:
+        return None
+    by_id = {e.event_id: e for e in events}
+    weights = {"E1": 1.0, "E2": 0.85, "E3": 0.55, "E4": 0.3, "E5": 0.15}
+    scores: list[float] = []
+    for eid in event_ids:
+        ev = by_id.get(eid)
+        if ev is None:
+            continue
+        grade = (ev.evidence_grade or "").upper()
+        scores.append(weights.get(grade, 0.25))
+    if not scores:
+        return None
+    base = sum(scores) / len(scores)
+    if review_status == "NEEDS_REVIEW":
+        base *= 0.5
+    elif review_status == "INVALIDATED":
+        base = min(1.0, base + 0.1)
+    return round(min(1.0, max(0.0, base)), 3)
 
 
 def _heuristic_review(
@@ -164,6 +368,11 @@ def _heuristic_review(
     supporting: list[str] = []
     opposing: list[str] = []
     conflicted = False
+
+    # Thesis-specific polarity hints (layered cut / domestic loop / etc.)
+    thesis_negative_frame = any(
+        k in text for k in ("切割", "风险", "控仓", "高依赖", "紧张")
+    )
 
     for ev in events:
         blob = f"{ev.title} {ev.summary} {ev.primary_topic or ''} {ev.event_type or ''}".lower()
@@ -185,9 +394,19 @@ def _heuristic_review(
         if not strong and grade not in {"E3"}:
             continue
         if any(x in direction for x in ("NEGATIVE", "STRONG_NEGATIVE")):
-            opposing.append(ev.event_id)
+            # Negative news can CONFIRM a risk/cut thesis rather than weaken it.
+            if thesis_negative_frame and any(
+                k in text for k in ("切割", "分层", "风险", "高依赖")
+            ):
+                supporting.append(ev.event_id)
+            else:
+                opposing.append(ev.event_id)
         elif any(x in direction for x in ("POSITIVE", "STRONG_POSITIVE")):
-            supporting.append(ev.event_id)
+            if thesis_negative_frame and any(k in text for k in ("切割", "分层")):
+                # Positive relaxation weakens a layered-cut risk thesis only lightly
+                opposing.append(ev.event_id)
+            else:
+                supporting.append(ev.event_id)
         else:
             supporting.append(ev.event_id)
 
@@ -218,6 +437,8 @@ def _thesis_keywords(statement: str) -> list[str]:
         "国产",
         "idm",
         "gpu",
+        "出口管制",
+        "算力",
     ]
     found = [s for s in seeds if s in statement]
     # Also pull short CJK tokens from statement
@@ -255,6 +476,8 @@ def _llm_thesis_reviews(
             "假设不是事实；不得因为写在备注池就判定 CONFIRMED",
             "review_status 仅可为 CONFIRMED|WEAKENED|INVALIDATED|UNCHANGED|NEEDS_REVIEW",
             "无证据 → UNCHANGED",
+            "event_ids 必须来自本周 events 列表",
+            "负面地缘事件可支持「分层切割」类风险假设（CONFIRMED），而非一律 WEAKENED",
         ],
     }
     user = (

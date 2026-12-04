@@ -24,9 +24,13 @@ from indusradar.reports.weekly_slots import (
 )
 from indusradar.schemas import Evidence, WeeklyReport
 from indusradar.settings import Settings, get_settings
-from indusradar.theses import list_theses, review_theses_for_week
+from indusradar.theses import (
+    build_cognition_iteration,
+    list_theses,
+    review_theses_for_week,
+)
 
-PROMPT_VERSION = "weekly_outline_v5"
+PROMPT_VERSION = "weekly_outline_v6"
 MISSING = MISSING_SOFT
 
 OUTLINE_ORDER = [
@@ -232,17 +236,18 @@ def build_weekly_report(
             "重点跟踪催化事件": [f"{e.title} ({e.event_id})" for e in events[:5]]
             or [NOT_AVAILABLE_ZH],
         },
-        "9_周度产业认知迭代": {
-            "相对上周变化": MISSING,
-            "逻辑修正": MISSING,
-            "误区修正": MISSING,
-            "新产业真相": MISSING,
-            "linked_event_ids": [h["event_id"] for h in history[:8]],
-        },
+        "9_周度产业认知迭代": build_cognition_iteration(
+            thesis_reviews,
+            event_rows,
+            history_event_ids=[h["event_id"] for h in history[:8]],
+        ),
         "研究假设复核": {
-            "disclaimer": "研究假设可被证伪；备注池内容不是事实",
+            "disclaimer": "研究假设可被证伪；备注池内容不是事实；CONFIRMED≠已证实事实",
             "reviews": thesis_reviews,
             "registry_count": len(list_theses(session)),
+            "allowed_statuses": sorted(
+                ["CONFIRMED", "WEAKENED", "INVALIDATED", "UNCHANGED", "NEEDS_REVIEW"]
+            ),
         },
         "本周重要事件历史": {
             "note": "复用事件库 first_seen_at / last_updated_at，保留周内演变",
@@ -280,8 +285,27 @@ def build_weekly_report(
         outline["1_本周一句话定量总结"]["本周最大预期差"] = soft["expected_gap"]
     if soft.get("fund_behavior"):
         outline["1_本周一句话定量总结"]["本周资金行为"] = soft["fund_behavior"]
-    if soft.get("cognition"):
-        outline["9_周度产业认知迭代"].update(soft["cognition"])
+    if soft.get("cognition") and isinstance(soft["cognition"], dict):
+        # Gap F: lock structured thesis-derived cognition slots
+        locked = {
+            "thesis_status_counts",
+            "linked_event_ids",
+            "disclaimer",
+            "_source",
+            "仍待验证",
+        }
+        cog = outline["9_周度产业认知迭代"]
+        for k, v in soft["cognition"].items():
+            if k in locked:
+                continue
+            # Only fill soft narrative when deterministic slot is still soft-missing
+            cur = cog.get(k)
+            if cur in (None, "", MISSING) or (
+                isinstance(cur, str) and cur.startswith("本周研究假设相对上周无状态")
+            ):
+                cog[k] = v
+            elif isinstance(cur, str) and "暂无可靠公开数据" in cur and v:
+                cog[k] = v
 
     evidence_index: list[Evidence] = []
     for e in events:
