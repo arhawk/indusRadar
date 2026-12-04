@@ -83,6 +83,7 @@ class NewsDocument(BaseModel):
     title: str
     summary: str | None = None
     content_excerpt: str | None = None
+    content: str | None = None  # extracted body text (Phase 2)
     url: str
     publisher: str
     author: str | None = None
@@ -90,11 +91,17 @@ class NewsDocument(BaseModel):
     fetched_at: datetime
     language: str | None = None
     source_id: str
+    source_name: str | None = None
     source_tier: EvidenceLevel | str = EvidenceLevel.C
     source_category: str = "professional_media"
+    document_type: str = "news"  # news | announcement | policy | tender
     entities: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)
     content_hash: str | None = None
+    url_hash: str | None = None
+    body_hash: str | None = None
+    reprint_of_hash: str | None = None  # content_hash of canonical / earlier source
+    raw_metadata: dict[str, Any] = Field(default_factory=dict)
     is_mock: bool = False
 
 

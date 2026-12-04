@@ -14,21 +14,23 @@ from indusradar.collectors.basket import (
     build_equal_weight_baskets,
     build_equal_weight_return_indices,
 )
+from indusradar.collectors.cninfo_announcements import CninfoAnnouncementsCollector
 from indusradar.collectors.eastmoney_hsgt import EastMoneyHSGTCollector
 from indusradar.collectors.eastmoney_kline import EastMoneyKlineCollector
 from indusradar.collectors.fred_macro import FredMacroCollector
 from indusradar.collectors.official_policy import OfficialPolicyCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
 from indusradar.collectors.sec_filings import SecFilingsCollector
+from indusradar.collectors.tender_ccgp import TenderCcgpCollector
 from indusradar.collectors.yahoo_chart import YahooChartCollector
 from indusradar.collectors.yfinance_macro import YFinanceMacroCollector
 from indusradar.collectors.yfinance_us import YFinanceUSCollector
 from indusradar.config_loader import load_sources, load_watchlist
 from indusradar.db.session import get_session, init_db
 from indusradar.persist import (
+    persist_documents_with_dedupe,
     upsert_macro_observations,
     upsert_market_observations,
-    upsert_news_documents,
     upsert_source_health,
 )
 from indusradar.settings import Settings, get_settings
@@ -81,7 +83,7 @@ def run_collect(
             report,
             "mock_news",
             lambda: MockNewsCollector().collect(start, end, watchlist),
-            lambda session, rows: upsert_news_documents(session, rows),
+            lambda session, rows: persist_documents_with_dedupe(session, rows)["written"],
             settings,
         )
         return report
@@ -241,7 +243,7 @@ def run_collect(
             settings,
         )
 
-    # Official filings / policy — gated by sources.example.yaml enabled flags.
+    # Official filings / policy / announcements / tenders — separate adapters.
     # Filings/policy need a wider window than daily market bars.
     policy_start = end - timedelta(days=90)
     if "sec_edgar" in enabled:
@@ -263,6 +265,22 @@ def run_collect(
             lambda: OfficialPolicyCollector().collect_with_health(policy_start, end),
             settings,
         )
+    if "cninfo_filings" in enabled:
+        _run_news_with_health(
+            report,
+            "cninfo_filings",
+            lambda: CninfoAnnouncementsCollector().collect_documents(
+                policy_start, end, watchlist
+            ),
+            settings,
+        )
+    if "ccgp_tenders" in enabled:
+        _run_news_with_health(
+            report,
+            "ccgp_tenders",
+            lambda: TenderCcgpCollector().collect_documents(policy_start, end, watchlist),
+            settings,
+        )
 
     return report
 
@@ -276,8 +294,9 @@ def _run_news_with_health(
     try:
         docs, health = collect_fn()
         with get_session(settings) as session:
-            written = upsert_news_documents(session, docs)
+            summary = persist_documents_with_dedupe(session, docs)
             upsert_source_health(session, health)
+            written = int(summary["written"])
         report.results.append(
             CollectorResult(name=name, ok=True, count=len(docs), written=written)
         )

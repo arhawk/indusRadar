@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from datetime import datetime, timezone
-
 from indusradar.collectors.health import SourceHealth
 from indusradar.db.models import (
+    DocumentLinkRow,
     MacroObservationRow,
     MarketObservationRow,
     RawDocumentRow,
     SourceHealthRow,
 )
+from indusradar.deduplication.documents import assign_document_hashes, dedupe_documents
 from indusradar.schemas import MacroObservation, MarketObservation, NewsDocument
 
 
@@ -115,31 +118,100 @@ def upsert_macro_observations(session: Session, rows: list[MacroObservation]) ->
 
 
 def upsert_news_documents(session: Session, docs: list[NewsDocument]) -> int:
+    """Persist raw documents with URL/time provenance. Caller may pre-dedupe."""
+    assign_document_hashes(docs)
     written = 0
     for doc in docs:
         assert doc.content_hash
+        assert doc.url
         existing = session.scalar(
             select(RawDocumentRow).where(RawDocumentRow.content_hash == doc.content_hash)
         )
+        if existing is None and doc.url_hash:
+            existing = session.scalar(
+                select(RawDocumentRow).where(RawDocumentRow.url_hash == doc.url_hash)
+            )
+        meta_json = json.dumps(doc.raw_metadata or {}, ensure_ascii=False)
         if existing:
             existing.title = doc.title
             existing.summary = doc.summary
+            existing.content = doc.content or existing.content
             existing.fetched_at = doc.fetched_at
+            existing.published_at = doc.published_at or existing.published_at
+            existing.source_name = doc.source_name or existing.source_name
+            existing.document_type = doc.document_type or existing.document_type
+            existing.url_hash = doc.url_hash or existing.url_hash
+            existing.body_hash = doc.body_hash or existing.body_hash
+            existing.reprint_of_hash = doc.reprint_of_hash or existing.reprint_of_hash
+            existing.raw_metadata_json = meta_json
             continue
         session.add(
             RawDocumentRow(
                 title=doc.title,
                 summary=doc.summary,
+                content=doc.content,
                 url=doc.url,
                 publisher=doc.publisher,
                 published_at=doc.published_at,
                 fetched_at=doc.fetched_at,
                 language=doc.language,
                 source_id=doc.source_id,
+                source_name=doc.source_name or doc.publisher,
                 source_tier=str(doc.source_tier),
                 source_category=doc.source_category,
+                document_type=doc.document_type,
                 content_hash=doc.content_hash,
+                url_hash=doc.url_hash,
+                body_hash=doc.body_hash,
+                reprint_of_hash=doc.reprint_of_hash,
+                raw_metadata_json=meta_json,
                 is_mock=doc.is_mock,
+            )
+        )
+        written += 1
+    session.flush()
+    return written
+
+
+def persist_documents_with_dedupe(
+    session: Session, docs: list[NewsDocument]
+) -> dict[str, int]:
+    """Dedupe → upsert raw_documents → store reprint/source links."""
+    unique, links = dedupe_documents(list(docs))
+    written = upsert_news_documents(session, unique)
+    link_written = upsert_document_links(session, links)
+    return {
+        "input": len(docs),
+        "unique": len(unique),
+        "written": written,
+        "links": link_written,
+    }
+
+
+def upsert_document_links(session: Session, links: list[dict[str, str]]) -> int:
+    written = 0
+    now = datetime.now(timezone.utc)
+    for link in links:
+        frm = link["from_content_hash"]
+        to = link["to_content_hash"]
+        rel = link["relation"]
+        if frm == to and rel == "same_url":
+            continue
+        existing = session.scalar(
+            select(DocumentLinkRow).where(
+                DocumentLinkRow.from_content_hash == frm,
+                DocumentLinkRow.to_content_hash == to,
+                DocumentLinkRow.relation == rel,
+            )
+        )
+        if existing:
+            continue
+        session.add(
+            DocumentLinkRow(
+                from_content_hash=frm,
+                to_content_hash=to,
+                relation=rel,
+                created_at=now,
             )
         )
         written += 1

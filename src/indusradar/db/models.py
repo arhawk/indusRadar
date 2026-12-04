@@ -146,21 +146,49 @@ class BoardSentimentRow(Base):
 
 class RawDocumentRow(Base):
     __tablename__ = "raw_documents"
-    __table_args__ = (UniqueConstraint("content_hash", name="uq_raw_content_hash"),)
+    __table_args__ = (
+        UniqueConstraint("content_hash", name="uq_raw_content_hash"),
+        UniqueConstraint("url_hash", name="uq_raw_url_hash"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text)
+    content: Mapped[str | None] = mapped_column(Text)  # extracted body
     url: Mapped[str] = mapped_column(String(1024), nullable=False)
     publisher: Mapped[str] = mapped_column(String(256), nullable=False)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     language: Mapped[str | None] = mapped_column(String(16))
     source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_name: Mapped[str | None] = mapped_column(String(256))
     source_tier: Mapped[str] = mapped_column(String(8), default="C")
     source_category: Mapped[str] = mapped_column(String(64), default="professional_media")
+    document_type: Mapped[str] = mapped_column(String(32), default="news")
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    url_hash: Mapped[str | None] = mapped_column(String(64))
+    body_hash: Mapped[str | None] = mapped_column(String(64))
+    reprint_of_hash: Mapped[str | None] = mapped_column(String(64))
+    raw_metadata_json: Mapped[str] = mapped_column(Text, default="{}")
     is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class DocumentLinkRow(Base):
+    """Source relationships (e.g. reprint → canonical) for Phase 2 dedupe graph."""
+
+    __tablename__ = "document_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "from_content_hash", "to_content_hash", "relation", name="uq_document_link"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    from_content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    to_content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    relation: Mapped[str] = mapped_column(String(32), nullable=False)
+    # reprint_of | same_url | same_body
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ReportRunRow(Base):

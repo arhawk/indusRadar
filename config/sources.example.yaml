@@ -485,15 +485,37 @@ sources:
     source_category: company_filings
     source_type: official_site
     publisher: 巨潮资讯
-    access_method: web
-    base_url: "https://www.cninfo.com.cn/"
+    access_method: http_api
+    base_url: "https://www.cninfo.com.cn/new/hisAnnouncement/query"
     cost_tier: free
     requires_api_key: false
     trust_tier: A
     evidence_tier_default: A
     availability_status: testing
-    enabled: false
+    enabled: true
     rate_limit_per_minute: 6
     language: zh
     coverage: ["A股公告"]
-    notes: "P2 — verify stable legal access before enable"
+    notes: >-
+      Phase 2 announcement adapter (soft-fail per code).
+      Queries public hisAnnouncement API for watchlist-aligned codes.
+
+  - source_id: ccgp_tenders
+    name: 中国政府采购网招标
+    source_category: tender
+    source_type: official_site
+    publisher: 中国政府采购网
+    access_method: html
+    base_url: "https://search.ccgp.gov.cn/bxsearch"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: testing
+    enabled: true
+    rate_limit_per_minute: 3
+    language: zh
+    coverage: ["政府采购", "招标", "中标"]
+    notes: >-
+      Phase 2 tender adapter. Keyword search HTML parse; soft-fail per keyword.
+      Does not invent tender amounts.

@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 import httpx
 
 from indusradar.collectors.base import Collector
+from indusradar.collectors.documents import DOC_TYPE_ANNOUNCEMENT, DocumentAdapter
 from indusradar.collectors.health import SourceHealth
 from indusradar.config_loader import WatchlistConfig
 from indusradar.schemas import NewsDocument
@@ -20,17 +21,23 @@ DEFAULT_TICKERS = ("NVDA", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO")
 SEC_UA = "indusRadar research bot contact@example.com"
 
 
-class SecFilingsCollector(Collector[NewsDocument]):
+class SecFilingsCollector(Collector[NewsDocument], DocumentAdapter):
     source_id = "sec_edgar"
+    document_type = DOC_TYPE_ANNOUNCEMENT
 
     def __init__(self, tickers: tuple[str, ...] = DEFAULT_TICKERS) -> None:
         self.tickers = tickers
         self.last_health: list[SourceHealth] = []
 
     def collect(self, start: date, end: date, config: WatchlistConfig) -> list[NewsDocument]:
-        del config
-        docs, _ = self.collect_with_health(start, end)
+        docs, _ = self.collect_documents(start, end, config)
         return docs
+
+    def collect_documents(
+        self, start: date, end: date, config: WatchlistConfig
+    ) -> tuple[list[NewsDocument], list[SourceHealth]]:
+        del config
+        return self.collect_with_health(start, end)
 
     def collect_with_health(
         self, start: date, end: date
@@ -157,15 +164,20 @@ def _filings_for_cik(
             NewsDocument(
                 title=title,
                 summary=summary,
+                content=summary,
+                content_excerpt=summary[:800],
                 url=filing_url,
                 publisher="SEC EDGAR",
                 published_at=published,
                 fetched_at=fetched,
                 language="en",
                 source_id="sec_edgar",
+                source_name="SEC EDGAR",
                 source_tier="A",
                 source_category="official_filing",
+                document_type=DOC_TYPE_ANNOUNCEMENT,
                 content_hash=digest,
+                raw_metadata={"ticker": ticker, "cik": cik, "form": form},
                 is_mock=False,
             )
         )
