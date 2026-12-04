@@ -12,11 +12,14 @@ from indusradar.settings import REPO_ROOT
 ENV_JEV_API_KEY = "JEV_API_KEY"
 ENV_JEV_BASE_URL = "JEV_BASE_URL"
 ENV_JEV_MODEL = "JEV_MODEL"
+# Optional alias for the same OpenCode console key (primary remains JEV_API_KEY).
+ENV_OPENCODE_API_KEY = "OPENCODE_API_KEY"
 
-# jevai.org native Decisions HTTP base (adapter appends /api/v1/decisions).
-DEFAULT_JEV_BASE_URL = "https://www.jevai.org"
-# Jev model identifier (https://www.jevai.org/docs). Alias jev-latest → this.
-DEFAULT_JEV_MODEL = "typesafe-ai/jev"
+# OpenCode Console SystemOne endpoint (full POST URL).
+# Docs: https://opencode.ai/docs/console/api/inference
+DEFAULT_JEV_BASE_URL = "https://opencode.ai/inference/systemone/v1/systemone"
+# Free Jev id (live catalog). Paid examples on the same page include jev-1.14.
+DEFAULT_JEV_MODEL = "jev-1.13-free"
 
 
 def env_path(repo_root: Path | None = None) -> Path:
@@ -34,10 +37,23 @@ def read_jev_env(repo_root: Path | None = None) -> dict[str, str]:
                 continue
             key, _, value = line.partition("=")
             key = key.strip()
-            if key in {ENV_JEV_API_KEY, ENV_JEV_BASE_URL, ENV_JEV_MODEL}:
+            if key in {
+                ENV_JEV_API_KEY,
+                ENV_JEV_BASE_URL,
+                ENV_JEV_MODEL,
+                ENV_OPENCODE_API_KEY,
+            }:
                 file_vals[key] = value.strip().strip('"').strip("'")
+    # Prefer JEV_API_KEY; fall back to OPENCODE_API_KEY (same OpenCode console key).
+    api_key = (
+        os.environ.get(ENV_JEV_API_KEY)
+        or file_vals.get(ENV_JEV_API_KEY)
+        or os.environ.get(ENV_OPENCODE_API_KEY)
+        or file_vals.get(ENV_OPENCODE_API_KEY)
+        or ""
+    ).strip()
     return {
-        ENV_JEV_API_KEY: (os.environ.get(ENV_JEV_API_KEY) or file_vals.get(ENV_JEV_API_KEY) or "").strip(),
+        ENV_JEV_API_KEY: api_key,
         ENV_JEV_BASE_URL: (
             os.environ.get(ENV_JEV_BASE_URL)
             or file_vals.get(ENV_JEV_BASE_URL)

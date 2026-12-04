@@ -11,7 +11,8 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
 # Set INDUSRADAR_LLM_API_KEY for DeepSeek (same idea as GNI’s GNI_LLM_*).
-# Set JEV_API_KEY for Jev structured judgment (optional; soft-fail if missing):
+# Set JEV_API_KEY to your OpenCode Console key for SystemOne (optional; soft-fail if missing):
+# Docs: https://opencode.ai/docs/console/api/inference
 #   indusradar configure-jev          # opens .env on Mac
 #   or Streamlit viewer → Settings · Jev API key
 ```
