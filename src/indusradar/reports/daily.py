@@ -42,7 +42,7 @@ from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
 from indusradar.settings import Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v6"
+PROMPT_VERSION = "daily_outline_v7"
 MISSING = MISSING_SOFT  # backward-compatible alias for soft slots
 
 # Word-template chapter order (日报部分) — master §17 maps to these keys
@@ -113,14 +113,28 @@ def build_daily_report(
         if isinstance(risk, dict) and not risk.get("说明"):
             risk["说明"] = soft["geo_notes"]
     if soft.get("primary_signals") and isinstance(soft["primary_signals"], dict):
+        port = outline["4_一级组合标的当日跟踪"]
+        # Gap D: do not let soft LLM overwrite evidence-bound / structured slots
+        locked_keys = {
+            "分标的线索",
+            "当日配置判断",
+            "估值/订单/客户/产能最新变化",
+            "_policy",
+        }
         for k, v in soft["primary_signals"].items():
-            slot = outline["4_一级组合标的当日跟踪"].get(k)
+            if k in locked_keys:
+                continue
+            slot = port.get(k)
             empty = slot in (None, "", MISSING, NOT_AVAILABLE_ZH) or slot in (
                 [MISSING],
                 [NO_NEW],
+                [NO_EVIDENCE_JUDGMENT],
             )
+            # Non-empty structured lists (traceable signals) stay locked
+            if isinstance(slot, list) and slot and slot != [NO_EVIDENCE_JUDGMENT]:
+                continue
             if empty:
-                outline["4_一级组合标的当日跟踪"][k] = v
+                port[k] = v
 
     summary = soft.get("summary") or _default_summary(outline, trade_date)
     sections = {k: outline[k] for k in OUTLINE_ORDER if k in outline}
@@ -206,14 +220,14 @@ def build_outline(
     for e in events:
         evidence_index.extend(e.evidence)
 
-    entity_names = [e.name for e in watchlist.entities if e.enabled]
+    entities = [e for e in watchlist.entities if e.enabled]
     investor_notes = [n.get("text") or n.get("id") for n in (watchlist.investor_notes or [])]
 
     industry = industry_section(session, event_rows, as_of=trade_date)
     portfolio = portfolio_section(
         session,
         event_rows,
-        entity_names=entity_names,
+        entities=entities,
         period_new=period_new,
         ongoing=ongoing,
     )
@@ -284,6 +298,8 @@ def build_outline(
                 f"产业硬核缺失→{NOT_AVAILABLE_ZH}；窗口内无新增披露→{NO_NEW}。"
                 "高 E/I 事件的 GPT 深度结论须绑定 evidence；无证据→"
                 f"{NO_EVIDENCE_JUDGMENT}/{NOT_AVAILABLE_ZH}。"
+                "一级组合信号须可追溯；订单/客户/产能无证据→NOT_AVAILABLE；"
+                "portfolio_status 仅研究向 HOLD/WATCH，不自动交易。"
                 "Jev/GPT 不修改行情原始数据。"
             ),
         },

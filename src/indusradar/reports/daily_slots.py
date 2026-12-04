@@ -241,78 +241,30 @@ def portfolio_section(
     session: Session,
     rows: list[EventRow],
     *,
-    entity_names: list[str],
     period_new: list[Event],
     ongoing: list[Event],
+    entity_names: list[str] | None = None,
+    entities: list[Any] | None = None,
 ) -> dict[str, Any]:
-    """§4 primary portfolio tracking with evidence refs where events exist."""
-    per_entity: list[dict[str, Any]] = []
-    positive: list[str] = []
-    negative: list[str] = []
-    changes: list[str] = []
+    """§4 primary portfolio tracking (Gap D) — config pool, traceable signals."""
+    from indusradar.config_loader import EntityConfig
+    from indusradar.portfolio import build_portfolio_section
 
-    for name in entity_names:
-        matched = [
-            r
-            for r in rows
-            if name in (r.title or "")
-            or name in (r.summary or "")
-            or name in (r.entities_json or "")
+    entity_objs: list[EntityConfig]
+    if entities:
+        entity_objs = list(entities)
+    else:
+        entity_objs = [
+            EntityConfig(name=n, tracking_mode="news_only", enabled=True)
+            for n in (entity_names or [])
         ]
-        if not matched:
-            per_entity.append(
-                {
-                    "entity": name,
-                    "status": "NOT_AVAILABLE",
-                    "display": f"{name}: {MISSING_SOFT}（tracking_mode=news_only）",
-                    "evidence_refs": [],
-                }
-            )
-            continue
-        top = matched[0]
-        refs = evidence_refs_for(session, top.event_id)
-        direction = (top.impact_direction or top.direction or "").upper()
-        line = event_line(top)
-        per_entity.append(
-            {
-                "entity": name,
-                "status": "ok",
-                "display": f"{name}: {line}",
-                "evidence_refs": refs,
-                "event_id": top.event_id,
-                "evidence_grade": top.evidence_grade,
-            }
-        )
-        if any(x in direction for x in ("POSITIVE", "positive")):
-            positive.append(f"{name}: {line}")
-        elif any(x in direction for x in ("NEGATIVE", "negative")):
-            negative.append(f"{name}: {line}")
-        if top.event_type in {
-            "ORDER",
-            "CUSTOMER_VALIDATION",
-            "CAPACITY_EXPANSION",
-            "PRICE_CHANGE",
-            "CONTRACT",
-            "BID_WINNING",
-        }:
-            changes.append(f"{name}: {line}")
-
-    return {
-        "观察池": entity_names,
-        "今日新增正面信号": positive or [NO_EVIDENCE_JUDGMENT],
-        "今日新增负面信号": negative or [NO_EVIDENCE_JUDGMENT],
-        "估值/订单/客户/产能最新变化": changes or [NOT_AVAILABLE_ZH],
-        "当日配置判断": "仅待人工审核观察，不自动给出买卖指令",
-        "分标的线索": per_entity,
-        "本期新增事件": [
-            f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in period_new[:12]
-        ]
-        or [NO_NEW],
-        "持续跟踪（窗口内非当日）": [
-            f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in ongoing[:8]
-        ]
-        or [NO_NEW],
-    }
+    return build_portfolio_section(
+        session,
+        rows,
+        entities=entity_objs,
+        period_new=period_new,
+        ongoing=ongoing,
+    )
 
 
 def risk_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:

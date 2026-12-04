@@ -117,7 +117,7 @@ def test_build_daily_report_sections_and_soft_fail(tmp_path, monkeypatch):
         # Historical regenerate: same date again appends another ReportRun
         report2 = build_daily_report(session, day, settings=settings, use_llm=False)
         assert report2.report_id == report.report_id
-        assert report2.prompt_version == "daily_outline_v6"
+        assert report2.prompt_version == "daily_outline_v7"
 
     reset_engine_cache()
 
