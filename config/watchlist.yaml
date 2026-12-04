@@ -1,0 +1,232 @@
+# Tickers and entities — do not invent unverified index codes.
+# Indices stay disabled until codes are human-confirmed.
+
+market_data_policy:
+  frequency: daily_close
+  collection_buffer_minutes: 60
+  markets:
+    CN:
+      timezone: Asia/Shanghai
+    US:
+      timezone: America/New_York
+
+# Daily §2 market-core derived metrics (Python-only; no third-party sentiment API).
+market_core:
+  ai_sentiment:
+    id: ai_compute_sample
+    label: AI算力代表股样本情绪
+    market: US
+    symbols: ["NVDA", "AMD", "AVGO", "MSFT", "AMZN", "GOOGL", "META"]
+    min_valid_n: 4
+    thresholds:
+      strong_gt: 1.0
+      weak_lt: -1.0
+    note: "样本中位启发式；非全行业情绪；无第三方情绪 API / 不用 LLM 算上涨比"
+  ai_index:
+    id: us_ai_compute
+    name: AI算力自建等权指数
+    market: US
+    constituents: ["NVDA", "AMD", "AVGO"]
+    method: equal_weight_returns
+    base_level: 100.0
+    note: "R_t=成分日收益等权均值；I_t=I_(t-1)*(1+R_t)；基期100；非官方指数"
+
+markets:
+  indices:
+    - id: nasdaq_composite
+      name: 纳斯达克综合指数
+      ticker: "^IXIC"
+      market: US
+      enabled: true
+      note: "Yahoo verified ^IXIC"
+    - id: sox
+      name: 费城半导体指数
+      ticker: "^SOX"
+      market: US
+      enabled: true
+      note: "Yahoo verified ^SOX (PHLX Semiconductor)"
+    - id: us_semi_etf_smh
+      name: VanEck 半导体 ETF (SMH)
+      ticker: "SMH"
+      market: US
+      enabled: true
+      note: "Liquid US semi proxy ETF — not an official exchange index"
+    - id: cn_semiconductor
+      name: A股半导体 ETF 代理 (512480)
+      ticker: "512480.SS"
+      market: CN
+      enabled: true
+      note: "Yahoo 512480.SS 半导体ETF proxy for 中证全指半导体主题；非官方指数点位"
+    - id: cn_chip_etf
+      name: A股芯片 ETF 代理 (159995)
+      ticker: "159995.SZ"
+      market: CN
+      enabled: true
+      note: "Yahoo 159995.SZ 芯片ETF proxy；非官方指数点位"
+    - id: cn_optical_module
+      name: 光模块自定义等权篮子
+      ticker: ""
+      market: CN
+      enabled: true
+      basket_method: equal_weight
+      basket: ["300308", "300502", "002281"]
+      note: "无稳定官方光模块指数；等权篮子（中际旭创/新易盛/光迅科技），不得称为官方指数"
+    - id: us_ai_compute
+      name: AI算力自建等权指数
+      ticker: ""
+      market: US
+      enabled: true
+      basket_method: equal_weight_returns
+      basket: ["NVDA", "AMD", "AVGO"]
+      base_level: 100.0
+      note: "自建等权收益链式指数（NVDA/AMD/AVGO）；基期100；非官方指数；缺成分则不写当日点位"
+
+  equities:
+    - symbol: NVDA
+      name: NVIDIA
+      market: US
+      enabled: true
+    - symbol: AMD
+      name: AMD
+      market: US
+      enabled: true
+    - symbol: AVGO
+      name: Broadcom
+      market: US
+      enabled: true
+    - symbol: MSFT
+      name: Microsoft
+      market: US
+      enabled: true
+    - symbol: AMZN
+      name: Amazon
+      market: US
+      enabled: true
+    - symbol: GOOGL
+      name: Alphabet
+      market: US
+      enabled: true
+    - symbol: META
+      name: Meta
+      market: US
+      enabled: true
+    # Public A-share semiconductors — verified listed codes (not private 观察池).
+    - symbol: "002371"
+      name: 北方华创
+      market: CN
+      enabled: true
+    - symbol: "688981"
+      name: 中芯国际
+      market: CN
+      enabled: true
+    - symbol: "300308"
+      name: 中际旭创
+      market: CN
+      enabled: true
+    - symbol: "300502"
+      name: 新易盛
+      market: CN
+      enabled: true
+    - symbol: "002281"
+      name: 光迅科技
+      market: CN
+      enabled: true
+
+entities:
+  - name: 新凯来
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 寅谱
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 算苗
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 东方泛芯
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 熹联
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 他山
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 九州一轨
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 华威科
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 晶正
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+  - name: 珠海华芯
+    entity_type: unknown
+    aliases: []
+    ticker: ""
+    tracking_mode: news_only
+    enabled: true
+
+topics:
+  - id: ai_compute
+    name: AI算力与云厂商资本开支
+    keywords: ["AI算力", "GPU", "数据中心", "CapEx", "资本开支", "AI服务器"]
+  - id: optical
+    name: 光模块与光芯片
+    keywords: ["800G", "1.6T", "光模块", "光芯片", "硅光", "CPO"]
+  - id: hbm_packaging
+    name: HBM与先进封测
+    keywords: ["HBM", "HBM3E", "HBM4", "先进封装", "CoWoS", "封测"]
+  - id: equipment
+    name: 半导体设备与材料
+    keywords: ["半导体设备", "刻蚀", "薄膜沉积", "光刻", "量测", "出口管制", "国产替代"]
+  - id: ai_storage
+    name: AI SSD与推理算力
+    keywords: ["AI SSD", "推理算力", "ASIC", "主控", "存储"]
+  - id: robotics
+    name: 机器人触觉与精密制造
+    keywords: ["机器人触觉", "力传感器", "精密制造", "灵巧手", "人形机器人"]
+
+investor_notes:
+  - id: note_geopolitics_layers
+    text: "地缘切割为分层渐进，非一键归零：高端训练链高风险，推理/本土算力/政企部署为刚性底盘。"
+    source: user_supplied_framework
+  - id: note_local_loop
+    text: "未来赛道胜负：本土刚需闭环＞海外高收入弹性。"
+    source: user_supplied_framework
+  - id: note_allocation
+    text: "一级配置原则：现金流底盘标的优先、重资产 IDM 看稼动率、北美高依赖标的控仓。"
+    source: user_supplied_framework
+  - id: note_ai_ssd
+    text: "AI SSD 不替代 GPU，是推理算力成本最优解，寅谱路线为架构级差异，非单纯存储盘。"
+    source: user_supplied_framework
+  - id: note_equipment
+    text: "设备赛道（新凯来）为最后自主底座，越紧张越刚需，短期慢、长期确定性最强。"
+    source: user_supplied_framework

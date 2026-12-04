@@ -1,0 +1,110 @@
+"""SQLite engine / session helpers."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from indusradar.db.models import Base
+from indusradar.settings import Settings, get_settings
+
+_ENGINE: Engine | None = None
+_SessionLocal: sessionmaker[Session] | None = None
+
+# Lightweight additive migrations for existing SQLite files (create_all won't ALTER).
+_DAILY_METRIC_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("previous_close", "FLOAT"),
+    ("return_1d", "FLOAT"),
+    ("source", "VARCHAR(64)"),
+    ("is_partial", "BOOLEAN DEFAULT 0"),
+    ("data_status", "VARCHAR(32) DEFAULT 'available'"),
+    ("fetched_at", "DATETIME"),
+)
+
+
+def _ensure_sqlite_parent(url: str) -> None:
+    if url.startswith("sqlite"):
+        # sqlite+pysqlite:///./data/foo.db  or  sqlite:///./data/foo.db
+        raw = url.split("///", 1)[-1]
+        if raw and raw != ":memory:" and not raw.startswith("file:"):
+            Path(raw).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+
+
+def get_engine(settings: Settings | None = None, *, url: str | None = None) -> Engine:
+    global _ENGINE, _SessionLocal
+    settings = settings or get_settings()
+    db_url = url or settings.database_url
+    if _ENGINE is not None and url is None:
+        return _ENGINE
+
+    _ensure_sqlite_parent(db_url)
+    engine = create_engine(db_url, future=True)
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _connection_record):  # type: ignore[no-untyped-def]
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    if url is None:
+        _ENGINE = engine
+        _SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    return engine
+
+
+def init_db(settings: Settings | None = None, *, url: str | None = None) -> Engine:
+    engine = get_engine(settings, url=url)
+    Base.metadata.create_all(engine)
+    _ensure_sqlite_columns(engine)
+    return engine
+
+
+def _ensure_sqlite_columns(engine: Engine) -> None:
+    """Add newly introduced columns on existing SQLite DBs without wiping data."""
+    if not str(engine.url).startswith("sqlite"):
+        return
+    with engine.begin() as conn:
+        existing = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(daily_metrics)")).fetchall()
+        }
+        if not existing:
+            return
+        for col, ddl in _DAILY_METRIC_EXTRAS:
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE daily_metrics ADD COLUMN {col} {ddl}"))
+
+
+@contextmanager
+def get_session(settings: Settings | None = None, *, url: str | None = None) -> Iterator[Session]:
+    global _SessionLocal
+    if url is not None:
+        engine = get_engine(settings, url=url)
+        factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+        session = factory()
+    else:
+        get_engine(settings)
+        assert _SessionLocal is not None
+        session = _SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def reset_engine_cache() -> None:
+    """Test helper — drop cached engine between cases."""
+    global _ENGINE, _SessionLocal
+    if _ENGINE is not None:
+        _ENGINE.dispose()
+    _ENGINE = None
+    _SessionLocal = None

@@ -1,0 +1,181 @@
+"""SQLAlchemy ORM models for market, macro, news, events, metrics, reports."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class MarketObservationRow(Base):
+    __tablename__ = "market_observations"
+    __table_args__ = (
+        UniqueConstraint("symbol", "market", "trade_date", "provider", name="uq_market_obs"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(128))
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    open: Mapped[float | None] = mapped_column(Float)
+    high: Mapped[float | None] = mapped_column(Float)
+    low: Mapped[float | None] = mapped_column(Float)
+    close: Mapped[float | None] = mapped_column(Float)
+    pct_change: Mapped[float | None] = mapped_column(Float)
+    volume: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str | None] = mapped_column(String(8))
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(512))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    is_delayed: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_partial: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class MacroObservationRow(Base):
+    __tablename__ = "macro_observations"
+    __table_args__ = (
+        UniqueConstraint("series_id", "observation_date", "provider", name="uq_macro_obs"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    observation_date: Mapped[date] = mapped_column(Date, nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    unit: Mapped[str] = mapped_column(String(64), nullable=False)
+    frequency: Mapped[str] = mapped_column(String(32), default="daily")
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(512))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class EventRow(Base):
+    __tablename__ = "events"
+    __table_args__ = (UniqueConstraint("event_id", name="uq_event_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    topics_json: Mapped[str] = mapped_column(Text, default="[]")
+    entities_json: Mapped[str] = mapped_column(Text, default="[]")
+    direction: Mapped[str] = mapped_column(String(32), default="uncertain")
+    impact_horizon: Mapped[str] = mapped_column(String(32), default="unknown")
+    evidence_level: Mapped[str] = mapped_column(String(8), nullable=False)
+    evidence_json: Mapped[str] = mapped_column(Text, default="[]")
+    open_questions_json: Mapped[str] = mapped_column(Text, default="[]")
+    model_name: Mapped[str | None] = mapped_column(String(128))
+    prompt_version: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    quality_flags_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
+class DailyMetricRow(Base):
+    __tablename__ = "daily_metrics"
+    __table_args__ = (
+        UniqueConstraint("symbol", "market", "trade_date", name="uq_daily_metric"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    close: Mapped[float | None] = mapped_column(Float)
+    previous_close: Mapped[float | None] = mapped_column(Float)
+    return_1d: Mapped[float | None] = mapped_column(Float)  # decimal return, e.g. 0.0123
+    pct_change_1d: Mapped[float | None] = mapped_column(Float)  # percent, e.g. 1.23
+    pct_change_5d: Mapped[float | None] = mapped_column(Float)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str | None] = mapped_column(String(64))
+    is_partial: Mapped[bool] = mapped_column(Boolean, default=False)
+    data_status: Mapped[str] = mapped_column(String(32), default="available")
+    # available | partial | unavailable
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class BoardSentimentRow(Base):
+    """Persisted sample-board sentiment (e.g. AI compute equity sample)."""
+
+    __tablename__ = "board_sentiment"
+    __table_args__ = (
+        UniqueConstraint("board_id", "trade_date", name="uq_board_sentiment"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    board_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    as_of: Mapped[date] = mapped_column(Date, nullable=False)
+    level: Mapped[str | None] = mapped_column(String(16))
+    median_pct: Mapped[float | None] = mapped_column(Float)
+    advance_ratio: Mapped[float | None] = mapped_column(Float)
+    sample_n: Mapped[int] = mapped_column(Integer, default=0)
+    valid_n: Mapped[int] = mapped_column(Integer, default=0)
+    advance_n: Mapped[int] = mapped_column(Integer, default=0)
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    # available | partial | unavailable
+    constituents_json: Mapped[str] = mapped_column(Text, default="[]")
+    thresholds_json: Mapped[str] = mapped_column(Text, default="{}")
+    method: Mapped[str] = mapped_column(String(64), default="median_heuristic")
+    source: Mapped[str] = mapped_column(String(64), default="daily_metrics")
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RawDocumentRow(Base):
+    __tablename__ = "raw_documents"
+    __table_args__ = (UniqueConstraint("content_hash", name="uq_raw_content_hash"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    publisher: Mapped[str] = mapped_column(String(256), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    language: Mapped[str | None] = mapped_column(String(16))
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_tier: Mapped[str] = mapped_column(String(8), default="C")
+    source_category: Mapped[str] = mapped_column(String(64), default="professional_media")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ReportRunRow(Base):
+    __tablename__ = "report_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    report_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    report_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="draft")
+    summary: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    error_summary: Mapped[str | None] = mapped_column(Text)
+
+
+class SourceHealthRow(Base):
+    """Latest collect health per source_id (overwrite on each run)."""
+
+    __tablename__ = "source_health"
+    __table_args__ = (UniqueConstraint("source_id", name="uq_source_health"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    item_count: Mapped[int] = mapped_column(Integer, default=0)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    latest_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

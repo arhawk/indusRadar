@@ -1,0 +1,499 @@
+# Source registry — free-first. Unverified index feeds stay disabled.
+
+llm:
+  provider: deepseek
+  model: deepseek-chat
+  base_url: https://api.deepseek.com
+  api_key_env: INDUSRADAR_LLM_API_KEY
+  temperature: 0.1
+  max_output_tokens: 5000
+
+schedule:
+  timezone: Asia/Shanghai
+  daily_cron: "30 18 * * 1-5"
+  weekly_cron: "0 10 * * 6"
+  note: "A股/美股独立收盘后再采；缓冲可配置"
+
+sources:
+  - source_id: mock_market
+    name: Mock Market (offline)
+    source_category: market_data
+    source_type: market_api
+    publisher: indusRadar
+    access_method: mock
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: E
+    evidence_tier_default: E
+    availability_status: disabled
+    enabled: false
+    rate_limit_per_minute: 60
+    language: en
+    coverage: ["mock equities"]
+    notes: "Use --mock only"
+
+  - source_id: mock_news
+    name: Mock News (offline)
+    source_category: professional_media
+    source_type: rss
+    publisher: indusRadar
+    access_method: mock
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: E
+    evidence_tier_default: E
+    availability_status: disabled
+    enabled: false
+    rate_limit_per_minute: 60
+    language: zh
+    coverage: ["mock headlines"]
+
+  - source_id: yfinance_us_daily
+    name: yfinance US daily
+    source_category: market_data
+    source_type: market_api
+    publisher: Yahoo Finance (via yfinance)
+    access_method: python_sdk
+    base_url: "https://finance.yahoo.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    fallback_source_ids: ["yahoo_chart_daily", "eastmoney_kline_daily"]
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["美股日线"]
+    notes: >-
+      MVP 原型；延迟数据；非永久商业授权保证。
+      null close 时先用 Yahoo 体系备用(yahoo_chart_daily)，再用东财 kline。
+      yfinance 与 yahoo_chart 同属 Yahoo 体系，仅为冗余备用，不作独立交叉验证。
+
+  - source_id: yahoo_chart_daily
+    name: Yahoo chart v8（Yahoo 体系备用）
+    source_category: market_data
+    source_type: market_api
+    publisher: Yahoo Finance (chart API)
+    access_method: http_api
+    base_url: "https://query1.finance.yahoo.com/v8/finance/chart/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 20
+    language: en
+    coverage: ["美股/ETF/指数日线 Yahoo 体系备用", "CN ETF Yahoo proxies"]
+    notes: >-
+      Yahoo 体系备用（与 yfinance 同属 Yahoo Finance；冗余兜底，非独立交叉验证）。
+      Direct chart JSON (not yfinance SDK). When bar close is null, uses
+      meta.regularMarketPrice only if regularMarketTime matches that session day.
+      Never invents closes.
+
+  - source_id: eastmoney_kline_daily
+    name: East Money kline close fallback
+    source_category: market_data
+    source_type: market_api
+    publisher: East Money (东方财富)
+    access_method: http_api
+    base_url: "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 20
+    language: mixed
+    coverage: ["美股 OHLCV", "SOX/纳指代理", "CN 半导体/芯片 ETF"]
+    notes: >-
+      push2his daily kline; unadjusted (fqt=0). Only persists bars with real close.
+      US equities secid 105.*; SOX=251.SOX; CN ETFs 1.512480 / 0.159995.
+
+  - source_id: akshare_cn_daily
+    name: AKShare A-share daily
+    source_category: market_data
+    source_type: market_api
+    publisher: AKShare / upstream sites
+    access_method: python_sdk
+    base_url: "https://akshare.akfamily.xyz/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: unstable
+    enabled: true
+    fallback_source_ids: ["baostock_cn_daily"]
+    rate_limit_per_minute: 5
+    language: zh
+    coverage: ["A股日线"]
+    notes: "易限流；失败自动降级 BaoStock"
+
+  - source_id: baostock_cn_daily
+    name: BaoStock A-share daily
+    source_category: market_data
+    source_type: market_api
+    publisher: BaoStock
+    access_method: python_sdk
+    base_url: "http://baostock.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: zh
+    coverage: ["A股历史日线"]
+    notes: "AKShare 备用源"
+
+  - source_id: fred_macro
+    name: FRED macro (CSV)
+    source_category: macro_data
+    source_type: macro_api
+    publisher: Federal Reserve Bank of St. Louis
+    access_method: file_download
+    base_url: "https://fred.stlouisfed.org/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: unstable
+    enabled: true
+    rate_limit_per_minute: 20
+    language: en
+    coverage: ["DGS2", "DGS10", "DTWEXBGS"]
+    notes: "公开 CSV；DTWEXBGS≠ICE DXY；网络失败时由 yfinance_macro_proxy 兜底"
+
+  - source_id: yfinance_macro_proxy
+    name: Yahoo macro proxies
+    source_category: macro_data
+    source_type: market_api
+    publisher: Yahoo Finance (via yfinance)
+    access_method: python_sdk
+    base_url: "https://finance.yahoo.com/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["2YY=F≈2Y", "^TNX≈10Y", "DX-Y.NYB≈USD index"]
+    notes: "FRED 不可用时的代理；报告中必须标注 proxy，非 ICE DXY / 非 FRED 官方"
+
+  - source_id: eastmoney_hsgt
+    name: East Money HSGT close summary
+    source_category: market_data
+    source_type: market_api
+    publisher: East Money (东方财富)
+    access_method: http_api
+    base_url: "https://data.eastmoney.com/hsgt/index.html"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 20
+    language: zh
+    coverage:
+      - "HSGT_NORTH_DEAL_AMT"
+      - "HSGT_SH_DEAL_AMT"
+      - "HSGT_SZ_DEAL_AMT"
+      - "HSGT_NORTH_NET (仅API仍返回时)"
+    notes: >-
+      RPT_MUTUAL_DEAL_HISTORY + push2 kamt 收盘汇总；金额万元。
+      北向净买入约2024-08起停披，缺净流入时只报成交额，禁止估算。
+
+  - source_id: eetimes_rss
+    name: EE Times RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: EE Times
+    access_method: rss
+    base_url: "https://www.eetimes.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["semiconductor", "electronics"]
+    notes: "产业媒体；标题/摘要元数据"
+
+  - source_id: semiconductor_digest_rss
+    name: Semiconductor Digest RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: Semiconductor Digest
+    access_method: rss
+    base_url: "https://www.semiconductor-digest.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["semiconductor manufacturing"]
+
+  - source_id: digitimes_rss
+    name: DIGITIMES RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: DIGITIMES
+    access_method: rss
+    base_url: "https://www.digitimes.com/rss/daily.xml"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["Asia tech supply chain", "semiconductor"]
+
+  - source_id: electronics_weekly_rss
+    name: Electronics Weekly RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: Electronics Weekly
+    access_method: rss
+    base_url: "https://www.electronicsweekly.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["electronics", "semiconductor"]
+
+  - source_id: tomshardware_rss
+    name: Tom's Hardware RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: Tom's Hardware
+    access_method: rss
+    base_url: "https://www.tomshardware.com/feeds/all"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["compute hardware", "GPU"]
+
+  - source_id: ieee_spectrum_rss
+    name: IEEE Spectrum RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: IEEE Spectrum
+    access_method: rss
+    base_url: "https://spectrum.ieee.org/feeds/feed.rss"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["engineering", "semiconductor tech"]
+
+  - source_id: techcrunch_rss
+    name: TechCrunch RSS
+    source_category: industry_media
+    source_type: rss
+    publisher: TechCrunch
+    access_method: rss
+    base_url: "https://techcrunch.com/feed/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["tech industry"]
+    notes: "补充线索；非半导体专业"
+
+  - source_id: cnbc_tech_rss
+    name: CNBC Tech RSS
+    source_category: professional_media
+    source_type: rss
+    publisher: CNBC
+    access_method: rss
+    base_url: "https://www.cnbc.com/id/10001147/device/rss/rss.html"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["tech markets"]
+
+  - source_id: bbc_business_rss
+    name: BBC Business RSS
+    source_category: professional_media
+    source_type: rss
+    publisher: BBC
+    access_method: rss
+    base_url: "https://feeds.bbci.co.uk/news/business/rss.xml"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: false
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["business news"]
+    notes: "偏宏观综合；默认关闭，优先产业媒体"
+
+  - source_id: semi_org
+    name: SEMI press
+    source_category: industry_media
+    source_type: rss
+    publisher: SEMI
+    access_method: rss
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: B
+    evidence_tier_default: B
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 5
+    language: en
+    coverage: ["semiconductor equipment"]
+    notes: "公开 RSS 返回 403；待替代入口"
+
+  - source_id: sec_edgar
+    name: SEC EDGAR submissions
+    source_category: company_filings
+    source_type: official_site
+    publisher: U.S. SEC
+    access_method: api
+    base_url: "https://data.sec.gov/submissions/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 6
+    language: en
+    coverage: ["8-K", "10-Q", "10-K"]
+    notes: "Requires identifiable User-Agent; CIK from official company_tickers.json"
+    last_verified_at: "2026-12-02"
+
+  - source_id: federal_register_bis
+    name: Federal Register (BIS agency)
+    source_category: official_policy
+    source_type: official_site
+    publisher: Federal Register
+    access_method: api
+    base_url: "https://www.federalregister.gov/api/v1/documents.json"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 10
+    language: en
+    coverage: ["export_controls", "BIS notices"]
+    notes: "term+commerce-department filter (industry-and-security slug invalid)"
+    last_verified_at: "2026-12-02"
+
+  - source_id: bis_news_updates
+    name: BIS News & Updates
+    source_category: official_policy
+    source_type: official_site
+    publisher: U.S. Bureau of Industry and Security
+    access_method: html
+    base_url: "https://www.bis.gov/news-updates"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: unstable
+    enabled: true
+    rate_limit_per_minute: 3
+    language: en
+    coverage: ["export_controls"]
+    notes: "List HTML often lacks per-item dates; stored without inventing published_at"
+    last_verified_at: "2026-12-02"
+
+  - source_id: miit_electronics_policy
+    name: MIIT Electronics Policy
+    source_category: official_policy
+    source_type: official_site
+    publisher: Ministry of Industry and Information Technology
+    access_method: html
+    base_url: "https://www.miit.gov.cn/gyhxxhb/jgsj/dzxxsnew/zcwj/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: unstable
+    enabled: true
+    rate_limit_per_minute: 3
+    language: zh
+    coverage: ["semiconductor", "electronics_policy"]
+    notes: "Parse public list links only; sparse dated items in window"
+    last_verified_at: "2026-12-02"
+
+  - source_id: official_policy
+    name: Official policy aggregator
+    source_category: official_policy
+    source_type: official_site
+    publisher: indusRadar
+    access_method: aggregator
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 3
+    language: mixed
+    coverage: ["BIS", "Federal Register", "MIIT"]
+    notes: "Parent gate for OfficialPolicyCollector"
+    last_verified_at: "2026-12-02"
+
+  - source_id: cninfo_filings
+    name: 巨潮资讯
+    source_category: company_filings
+    source_type: official_site
+    publisher: 巨潮资讯
+    access_method: web
+    base_url: "https://www.cninfo.com.cn/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: testing
+    enabled: false
+    rate_limit_per_minute: 6
+    language: zh
+    coverage: ["A股公告"]
+    notes: "P2 — verify stable legal access before enable"
