@@ -21,10 +21,12 @@ from indusradar.llm.deepseek import DeepSeekClient
 from indusradar.reports.daily_slots import (
     catalysts_from_events,
     core_from_gpt,
+    ensure_gpt_depth_for_events,
     industry_section,
     portfolio_section,
     risk_section,
 )
+from indusradar.reports.status import NO_EVIDENCE_JUDGMENT
 from indusradar.reports.event_window import (
     classify_period_new,
     event_rows_in_window,
@@ -40,7 +42,7 @@ from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
 from indusradar.settings import Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v5"
+PROMPT_VERSION = "daily_outline_v6"
 MISSING = MISSING_SOFT  # backward-compatible alias for soft slots
 
 # Word-template chapter order (日报部分) — master §17 maps to these keys
@@ -65,7 +67,12 @@ def build_daily_report(
 ) -> DailyReport:
     """Build (or regenerate) a daily report for ``trade_date`` from stored data."""
     settings = settings or get_settings()
-    outline, missing, evidence_index, events = build_outline(session, trade_date, settings)
+    outline, missing, evidence_index, events = build_outline(
+        session,
+        trade_date,
+        settings,
+        run_gpt_depth=use_llm,
+    )
 
     soft: dict[str, Any] = {}
     model_name = None
@@ -85,10 +92,15 @@ def build_daily_report(
     core = outline["1_当日核心结论"]
     if isinstance(soft.get("core"), dict):
         for k, v in soft["core"].items():
-            if k not in core:
+            if k not in core or k == "GPT深度分析":
                 continue
             cur = core.get(k)
-            gpt_locked = "GPT deep" in str(cur or "") or "来自 GPT" in str(cur or "")
+            gpt_locked = (
+                "GPT deep" in str(cur or "")
+                or "来自 GPT" in str(cur or "")
+                or "GPT deep_research" in str(cur or "")
+                or cur == NO_EVIDENCE_JUDGMENT
+            )
             if gpt_locked:
                 continue
             if k == "盘面情绪" or cur in (None, "", MISSING, NOT_AVAILABLE_ZH):
@@ -148,6 +160,8 @@ def build_outline(
     session: Session,
     trade_date: date,
     settings: Settings,
+    *,
+    run_gpt_depth: bool = True,
 ) -> tuple[dict[str, Any], list[str], list[Evidence], list[Event]]:
     missing: list[str] = []
     watchlist = load_watchlist(settings.watchlist_path)
@@ -206,6 +220,19 @@ def build_outline(
     risk = risk_section(session, event_rows)
     catalysts = catalysts_from_events(event_rows)
 
+    # Gap C: selective GPT depth for high E/I window events → §1 conclusions
+    gpt_depth_tally: dict[str, int] = {}
+    if run_gpt_depth:
+        gpt_depth_tally = ensure_gpt_depth_for_events(
+            session, event_rows, settings=settings
+        )
+        if gpt_depth_tally.get("not_configured"):
+            missing.append("GPT depth: LLM key missing — high E/I events soft-skipped")
+        if gpt_depth_tally.get("skipped"):
+            missing.append(
+                f"GPT depth skipped (no evidence / below gate): {gpt_depth_tally['skipped']}"
+            )
+
     # Count hard NOT_AVAILABLE for missing_fields transparency
     for segment, slots in industry.items():
         if segment.startswith("_"):
@@ -216,16 +243,17 @@ def build_outline(
             if isinstance(fval, dict) and fval.get("status") == "NOT_AVAILABLE":
                 missing.append(f"industry:{segment}:{fname}")
 
-    core_seed = {
+    core_seed: dict[str, Any] = {
         "盘面情绪": MISSING,
         "核心驱动": MISSING,
         "当日最大超预期点": MISSING,
         "当日最大利空点": MISSING,
+        "GPT深度分析": [],
         "交易日": trade_date.isoformat(),
     }
     gpt_core = core_from_gpt(session, event_rows)
     for k, v in gpt_core.items():
-        if k in core_seed:
+        if k in core_seed or k == "GPT深度分析":
             core_seed[k] = v
 
     outline: dict[str, Any] = {
@@ -250,9 +278,12 @@ def build_outline(
                 }
             ),
             "source_health": _source_health_lines(session),
+            "gpt_depth_tally": gpt_depth_tally,
             "note": (
                 "数字仅来自采集/确定性计算；"
                 f"产业硬核缺失→{NOT_AVAILABLE_ZH}；窗口内无新增披露→{NO_NEW}。"
+                "高 E/I 事件的 GPT 深度结论须绑定 evidence；无证据→"
+                f"{NO_EVIDENCE_JUDGMENT}/{NOT_AVAILABLE_ZH}。"
                 "Jev/GPT 不修改行情原始数据。"
             ),
         },
@@ -316,8 +347,8 @@ def _soft_fallback(outline: dict[str, Any]) -> dict[str, Any]:
         ),
         "core": {
             "核心驱动": "流动性/地缘/订单/政策/财报 — 待人工根据证据选择；无充分证据不判定。",
-            "当日最大超预期点": MISSING,
-            "当日最大利空点": MISSING,
+            "当日最大超预期点": NO_EVIDENCE_JUDGMENT,
+            "当日最大利空点": NO_EVIDENCE_JUDGMENT,
         },
         "catalysts": [
             "核对已披露日程与监管文件（无公开日程则本项为 NOT_AVAILABLE）",
