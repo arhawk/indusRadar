@@ -9,6 +9,28 @@ from indusradar.jev.tasks import JevTaskDefinition, JevTaskId
 from indusradar.jev.unknown import unknown_result_payload
 
 
+def _clamp_score(
+    value: Any,
+    *,
+    scale: tuple[float, float] | None,
+) -> float | None:
+    """Coerce numeric score into ``scale`` bounds; non-numeric → None (never invent)."""
+    if value is None:
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return None
+    if scale is None:
+        return score
+    lo, hi = float(scale[0]), float(scale[1])
+    if score < lo:
+        return lo
+    if score > hi:
+        return hi
+    return score
+
+
 def map_adapter_result(
     task: JevTaskDefinition,
     remote: JevCallResult,
@@ -62,15 +84,15 @@ def map_adapter_result(
             unknown_fields = [] if label != "UNKNOWN" else unknown_fields
 
     elif task.kind is JevTaskKind.SCORE:
-        score = raw.get("score")
+        score = _clamp_score(raw.get("score"), scale=task.score_scale)
         if tid == JevTaskId.J06.value:
             result["importance_score"] = score
-            result["score_reason"] = "jev_score"
+            result["score_reason"] = "jev_score" if score is not None else result.get("score_reason")
             unknown_fields = [] if score is not None else unknown_fields
         elif tid == JevTaskId.J08.value:
             result["risk_score"] = score
             # Keep probability/impact null unless separately scored — never invent.
-            result["score_reason"] = "jev_score"
+            result["score_reason"] = "jev_score" if score is not None else result.get("score_reason")
             unknown_fields = ["probability_score", "impact_score"] if score is not None else unknown_fields
         else:
             result["score"] = score

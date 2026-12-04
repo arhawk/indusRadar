@@ -100,21 +100,28 @@ def run_task(
             "validation_status": "ok",
         }
         ok, errors = validate_task_envelope(task.schema_name, envelope)
-        if not ok:
-            remote.validation_status = "error"
-            remote.error = "schema_validation_failed: " + "; ".join(errors)[:400]
-            remote.unknown_fields = list(dict.fromkeys([*(remote.unknown_fields or []), "result"]))
-            remote.result = None
-        else:
+        if ok:
             remote.validation_status = "ok"
             remote.result = envelope["result"]
             remote.confidence = envelope.get("confidence")
             remote.unknown_fields = list(envelope.get("unknown_fields") or [])
-        remote.task_version = task.version
-        remote.raw = {**(remote.raw or {}), "input_hash": ih, "model": adapter.model or None}
-        _persist(session, remote, document_id=document_id, event_id=event_id, model=adapter.model)
-        maybe_enqueue_review(session, remote, task)
-        return remote
+            remote.task_version = task.version
+            remote.raw = {**(remote.raw or {}), "input_hash": ih, "model": adapter.model or None}
+            _persist(session, remote, document_id=document_id, event_id=event_id, model=adapter.model)
+            maybe_enqueue_review(session, remote, task)
+            return remote
+        # Schema reject after a remote ok → soft UNKNOWN payload (never wipe to None
+        # when a schema-valid UNKNOWN envelope can still be persisted).
+        remote.raw = {
+            **(remote.raw or {}),
+            "input_hash": ih,
+            "model": adapter.model or None,
+            "schema_errors": errors,
+            "rejected_result": envelope.get("result"),
+        }
+        remote.error = "schema_validation_failed: " + "; ".join(errors)[:400]
+        # Fall through to UNKNOWN envelope below.
+        remote.validation_status = "error"
 
     # HTTP error / unavailable → UNKNOWN payload that passes schema (never invent labels).
     unknown_payload = unknown_result_payload(task, text=text, extra=extra)
@@ -150,6 +157,8 @@ def run_task(
             "base_url": adapter.base_url,
             "remote_status": remote.validation_status,
             "remote_error": remote.error,
+            "schema_errors": (remote.raw or {}).get("schema_errors"),
+            "rejected_result": (remote.raw or {}).get("rejected_result"),
         },
     )
     _persist(session, result, document_id=document_id, event_id=event_id, model=adapter.model)
@@ -180,6 +189,7 @@ def _dispatch(
             input_id=input_id,
             text=text,
             scale=task.score_scale,
+            levels=list(task.score_levels) if task.score_levels else None,
             task_version=task.version,
             raise_if_missing=raise_if_missing,
         )

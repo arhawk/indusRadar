@@ -67,6 +67,8 @@ def test_soft_fail_without_api_key(monkeypatch, tmp_path):
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 'jev.db'}",
         jev_api_key="",
+        # Paid model requires a key; free *-free ids are keyless-capable.
+        jev_model="jev-1.13",
     )
     reset_engine_cache()
     init_db(settings)
@@ -97,10 +99,16 @@ def test_configured_stub_returns_unknown_not_invented_scores(monkeypatch, tmp_pa
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 'jev2.db'}",
         jev_api_key="stub-key",
-        jev_model="jev-latest",
+        jev_model="jev-1.13",
     )
     reset_engine_cache()
     init_db(settings)
+    adapter = JevAdapter(settings)
+
+    def _boom(**_kwargs):
+        raise RuntimeError("simulated systemone failure")
+
+    monkeypatch.setattr(adapter, "_post_systemone", _boom)
     with get_session(settings) as session:
         for alias in ("J01", "J06", "J08", "J09"):
             result = run_task(
@@ -108,7 +116,7 @@ def test_configured_stub_returns_unknown_not_invented_scores(monkeypatch, tmp_pa
                 input_id=f"id-{alias}",
                 text="",
                 settings=settings,
-                adapter=JevAdapter(settings),
+                adapter=adapter,
                 session=session,
             )
             assert result.validation_status == "unknown"

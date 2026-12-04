@@ -338,8 +338,14 @@ def jev_run(
 
 
 @app.command("jev-eval")
-def jev_eval() -> None:
-    """Run offline Jev fixture eval (UNKNOWN / schema smoke)."""
+def jev_eval(
+    show_matrix: bool = typer.Option(
+        True,
+        "--matrix/--no-matrix",
+        help="Print confusion matrices when labeled fixtures exist",
+    ),
+) -> None:
+    """Run offline Jev fixture eval (UNKNOWN smoke + confusion matrix)."""
     from indusradar.jev.eval_runner import run_eval
 
     report = run_eval()
@@ -347,9 +353,71 @@ def jev_eval() -> None:
     for tid, row in report["tasks"].items():
         acc = row["accuracy"]
         acc_s = f"{acc:.2%}" if acc is not None else "n/a"
+        macro = row.get("macro_f1")
+        macro_s = f"{macro:.2%}" if macro is not None else "n/a"
         console.print(
             f"  {tid}: n={row['n']} unknown_rate={row['unknown_rate']:.2%} "
-            f"accuracy={acc_s} not_configured={row['not_configured']}"
+            f"accuracy={acc_s} macro_f1={macro_s} not_configured={row['not_configured']}"
+        )
+        if show_matrix and row.get("confusion_matrix"):
+            cm = row["confusion_matrix"]
+            console.print(f"    labels={cm['labels']}")
+            for pair, count in sorted((cm.get("pairs") or {}).items()):
+                console.print(f"    {pair}: {count}")
+
+
+@app.command("jev-review-list")
+def jev_review_list(
+    status: str = typer.Option("pending", "--status", help="pending|reviewed|dismissed|all"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500),
+) -> None:
+    """List human review queue rows (architecture §12.3)."""
+    from indusradar.jev.review import list_reviews
+
+    settings = get_settings()
+    init_db(settings)
+    st = None if status == "all" else status
+    with get_session(settings) as session:
+        rows = list_reviews(session, status=st, limit=limit)
+    table = Table(title=f"{BRAND} Jev review queue ({status})")
+    table.add_column("id")
+    table.add_column("task")
+    table.add_column("input")
+    table.add_column("validation")
+    table.add_column("status")
+    table.add_column("reason")
+    for r in rows:
+        table.add_row(
+            str(r.id),
+            r.task_id,
+            (r.input_id or "")[:24],
+            r.validation_status,
+            r.status,
+            (r.reason or "")[:60],
+        )
+    console.print(table)
+    console.print(f"rows={len(rows)}")
+
+
+@app.command("jev-review-resolve")
+def jev_review_resolve(
+    review_id: int = typer.Option(..., "--id", help="jev_review_queue.id"),
+    status: str = typer.Option("reviewed", "--status", help="reviewed|dismissed"),
+) -> None:
+    """Mark a review-queue row reviewed or dismissed."""
+    from indusradar.jev.review import resolve_review
+
+    settings = get_settings()
+    init_db(settings)
+    with get_session(settings) as session:
+        try:
+            row = resolve_review(session, review_id, status=status)
+        except (KeyError, ValueError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from exc
+        console.print(
+            f"[green]{BRAND}[/green] review id={row.id} → status={row.status} "
+            f"reviewed_at={row.reviewed_at}"
         )
 
 

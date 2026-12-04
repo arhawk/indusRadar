@@ -1,0 +1,10 @@
+# Offline confusion-matrix fixtures: gold labels in expect; stub_prediction supplies the model side without inventing gold.
+{"task_id": "J01", "input_id": "cm-j01-hbm", "text": "SK hynix HBM3E volume ramp for AI accelerators", "expect": {"field": "primary_topic", "label": "HBM"}, "stub_prediction": "HBM"}
+{"task_id": "J01", "input_id": "cm-j01-optical", "text": "800G optical module shipments to hyperscalers", "expect": {"field": "primary_topic", "label": "OPTICAL_MODULE"}, "stub_prediction": "OPTICAL_MODULE"}
+{"task_id": "J01", "input_id": "cm-j01-export", "text": "BIS updates semiconductor export control rules", "expect": {"field": "primary_topic", "label": "EXPORT_CONTROL"}, "stub_prediction": "EXPORT_CONTROL"}
+{"task_id": "J01", "input_id": "cm-j01-hbm-miss", "text": "HBM capacity remarks without clear evidence", "expect": {"field": "primary_topic", "label": "HBM"}, "stub_prediction": "MEMORY"}
+{"task_id": "J01", "input_id": "cm-j01-unknown", "text": "", "expect": {"field": "primary_topic", "label": "UNKNOWN"}, "stub_prediction": "UNKNOWN"}
+{"task_id": "J02", "input_id": "cm-j02-order", "text": "Company discloses a formal purchase order from a cloud customer", "expect": {"field": "event_type", "label": "ORDER"}, "stub_prediction": "ORDER"}
+{"task_id": "J02", "input_id": "cm-j02-cut", "text": "Customer cancels previously placed AI server orders", "expect": {"field": "event_type", "label": "CUT_ORDER"}, "stub_prediction": "CUT_ORDER"}
+{"task_id": "J02", "input_id": "cm-j02-capex", "text": "Hyperscaler raises annual AI data-center CapEx guidance", "expect": {"field": "event_type", "label": "CAPEX"}, "stub_prediction": "CAPACITY_EXPANSION"}
+{"task_id": "J02", "input_id": "cm-j02-unknown", "text": "", "expect": {"field": "event_type", "label": "UNKNOWN"}, "stub_prediction": "UNKNOWN"}
