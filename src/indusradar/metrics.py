@@ -35,10 +35,26 @@ def compute_daily_metrics(session: Session, trade_date: date) -> int:
         ).all()
         if not rows:
             continue
-        # Prefer non-mock; already filtered. Prefer latest provider order: baostock/akshare/yfinance
+        # Prefer non-mock (already filtered). For same day, prefer a real close, then
+        # known provider order (CN primary → US primary → close fallbacks → basket).
+        pref = [
+            "baostock",
+            "akshare",
+            "yfinance",
+            "yahoo_chart",
+            "eastmoney_kline",
+            "basket_equal_weight",
+        ]
+
+        def _rank(r: MarketObservationRow) -> tuple[int, int]:
+            close_rank = 0 if r.close is not None else 1
+            prov_rank = pref.index(r.provider) if r.provider in pref else 99
+            return (close_rank, prov_rank)
+
         by_date: dict[date, MarketObservationRow] = {}
         for r in rows:
-            if r.trade_date not in by_date:
+            existing = by_date.get(r.trade_date)
+            if existing is None or _rank(r) < _rank(existing):
                 by_date[r.trade_date] = r
         ordered = sorted(by_date.items(), key=lambda x: x[0], reverse=True)
         if ordered[0][0] != trade_date:

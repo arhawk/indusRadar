@@ -101,6 +101,9 @@ def _history_to_obs(
         if trade_day < start or trade_day > end:
             continue
         close = _f(row, "Close")
+        open_ = _f(row, "Open")
+        high = _f(row, "High")
+        low = _f(row, "Low")
         pct = None
         loc = hist.index.get_loc(idx)
         if isinstance(loc, int) and loc > 0 and close is not None:
@@ -115,9 +118,9 @@ def _history_to_obs(
                 market=market,
                 trade_date=trade_day,
                 timezone=timezone_name,
-                open=_f(row, "Open"),
-                high=_f(row, "High"),
-                low=_f(row, "Low"),
+                open=open_,
+                high=high,
+                low=low,
                 close=close,
                 pct_change=pct,
                 volume=_f(row, "Volume"),
@@ -128,7 +131,8 @@ def _history_to_obs(
                 source_url=f"https://finance.yahoo.com/quote/{quote_path}",
                 fetched_at=fetched,
                 is_delayed=True,
-                is_partial=False,
+                # Yahoo sometimes returns OHLV with null close (open-only stub).
+                is_partial=close is None,
                 is_mock=False,
             )
         )

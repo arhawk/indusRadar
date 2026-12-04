@@ -63,10 +63,52 @@ sources:
     evidence_tier_default: C
     availability_status: active
     enabled: true
+    fallback_source_ids: ["yahoo_chart_daily", "eastmoney_kline_daily"]
     rate_limit_per_minute: 10
     language: en
     coverage: ["美股日线"]
-    notes: "MVP 原型；延迟数据；非永久商业授权保证"
+    notes: "MVP 原型；延迟数据；非永久商业授权保证；null close 时由 chart/EM 兜底"
+
+  - source_id: yahoo_chart_daily
+    name: Yahoo chart v8 close fallback
+    source_category: market_data
+    source_type: market_api
+    publisher: Yahoo Finance (chart API)
+    access_method: http_api
+    base_url: "https://query1.finance.yahoo.com/v8/finance/chart/"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 20
+    language: en
+    coverage: ["美股/ETF/指数日线 close 兜底", "CN ETF Yahoo proxies"]
+    notes: >-
+      Direct chart JSON (not yfinance SDK). When bar close is null, uses
+      meta.regularMarketPrice only if regularMarketTime matches that session day.
+      Never invents closes.
+
+  - source_id: eastmoney_kline_daily
+    name: East Money kline close fallback
+    source_category: market_data
+    source_type: market_api
+    publisher: East Money (东方财富)
+    access_method: http_api
+    base_url: "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 20
+    language: mixed
+    coverage: ["美股 OHLCV", "SOX/纳指代理", "CN 半导体/芯片 ETF"]
+    notes: >-
+      push2his daily kline; unadjusted (fqt=0). Only persists bars with real close.
+      US equities secid 105.*; SOX=251.SOX; CN ETFs 1.512480 / 0.159995.
 
   - source_id: akshare_cn_daily
     name: AKShare A-share daily

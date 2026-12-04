@@ -29,11 +29,17 @@ def upsert_market_observations(session: Session, rows: list[MarketObservation]) 
             )
         )
         if existing:
+            existing.open = obs.open
+            existing.high = obs.high
+            existing.low = obs.low
             existing.close = obs.close
             existing.pct_change = obs.pct_change
             existing.volume = obs.volume
             existing.fetched_at = obs.fetched_at
+            existing.is_partial = obs.is_partial
             existing.is_mock = obs.is_mock
+            existing.source_id = obs.source_id
+            existing.source_url = obs.source_url
         else:
             session.add(
                 MarketObservationRow(

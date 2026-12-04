@@ -12,10 +12,12 @@ from indusradar.collectors.akshare_cn import AKShareCNCollector
 from indusradar.collectors.baostock_cn import BaoStockCNCollector
 from indusradar.collectors.basket import build_equal_weight_baskets
 from indusradar.collectors.eastmoney_hsgt import EastMoneyHSGTCollector
+from indusradar.collectors.eastmoney_kline import EastMoneyKlineCollector
 from indusradar.collectors.fred_macro import FredMacroCollector
 from indusradar.collectors.official_policy import OfficialPolicyCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
 from indusradar.collectors.sec_filings import SecFilingsCollector
+from indusradar.collectors.yahoo_chart import YahooChartCollector
 from indusradar.collectors.yfinance_macro import YFinanceMacroCollector
 from indusradar.collectors.yfinance_us import YFinanceUSCollector
 from indusradar.config_loader import load_sources, load_watchlist
@@ -88,6 +90,25 @@ def run_collect(
             report,
             "yfinance_us_daily",
             lambda: YFinanceUSCollector().collect(start, end, watchlist),
+            lambda session, rows: upsert_market_observations(session, rows),
+            settings,
+        )
+
+    # Free close fallbacks when yfinance returns open-only / null-close stubs.
+    # Each source only persists bars with a real close (never invents).
+    if "yahoo_chart_daily" in enabled:
+        _run_one(
+            report,
+            "yahoo_chart_daily",
+            lambda: YahooChartCollector().collect(start, end, watchlist),
+            lambda session, rows: upsert_market_observations(session, rows),
+            settings,
+        )
+    if "eastmoney_kline_daily" in enabled:
+        _run_one(
+            report,
+            "eastmoney_kline_daily",
+            lambda: EastMoneyKlineCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
         )

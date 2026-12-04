@@ -135,7 +135,14 @@ def build_outline(
         rows = session.scalars(q.order_by(MarketObservationRow.fetched_at.desc())).all()
         if not rows:
             return None
-        pref = ["baostock", "akshare", "yfinance", "basket_equal_weight"]
+        pref = [
+            "baostock",
+            "akshare",
+            "yfinance",
+            "yahoo_chart",
+            "eastmoney_kline",
+            "basket_equal_weight",
+        ]
         rows_sorted = sorted(
             rows,
             key=lambda r: pref.index(r.provider) if r.provider in pref else 99,

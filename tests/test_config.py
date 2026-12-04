@@ -23,4 +23,9 @@ def test_load_sources():
     ids = {s.source_id for s in src.sources}
     assert "mock_market" in ids
     assert "akshare_cn_daily" in ids
+    assert "yahoo_chart_daily" in ids
+    assert "eastmoney_kline_daily" in ids
+    yf = next(s for s in src.sources if s.source_id == "yfinance_us_daily")
+    assert "yahoo_chart_daily" in yf.fallback_source_ids
+    assert "eastmoney_kline_daily" in yf.fallback_source_ids
     assert src.llm.get("provider") == "deepseek"
