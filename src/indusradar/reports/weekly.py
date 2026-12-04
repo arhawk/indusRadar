@@ -26,7 +26,7 @@ from indusradar.schemas import Evidence, WeeklyReport
 from indusradar.settings import Settings, get_settings
 from indusradar.theses import list_theses, review_theses_for_week
 
-PROMPT_VERSION = "weekly_outline_v4"
+PROMPT_VERSION = "weekly_outline_v5"
 MISSING = MISSING_SOFT
 
 OUTLINE_ORDER = [
@@ -191,6 +191,7 @@ def build_weekly_report(
             cloud_moves=cloud_moves,
             event_rows=event_rows,
             session=session,
+            as_of=end,
         ),
         "3_细分赛道周度量化数据": segments,
         "4_二级标的周度跟踪": {
@@ -217,7 +218,13 @@ def build_weekly_report(
             "说明": "一级私营观察池为 news_only；人工确认最终配置；无可靠公开数据不编造。",
         },
         "6_三大情景压力测试": scenario_stress_section(),
-        "7_本周风险量化汇总": risk_weekly_section(session, event_rows),
+        "7_本周风险量化汇总": risk_weekly_section(
+            session,
+            event_rows,
+            as_of=end,
+            settings=settings,
+            use_llm=use_llm,
+        ),
         "8_下周实操动作": {
             "重点尽调标的": NOT_AVAILABLE_ZH,
             "重点拿额度标的": NOT_AVAILABLE_ZH,

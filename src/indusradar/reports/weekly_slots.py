@@ -17,7 +17,7 @@ from indusradar.industry_hard import (
     tender_amount_slot,
 )
 from indusradar.reports.daily_slots import format_event_hits, pick_event_rows
-from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
+from indusradar.reports.status import NO_NEW, NOT_AVAILABLE_ZH
 
 # Master §8.9 — all scenario stress must carry this tag.
 ASSUMPTION_TAG = "【假设推演｜非事实｜非收益预测】"
@@ -229,48 +229,21 @@ def scenario_stress_section() -> dict[str, Any]:
     }
 
 
-def risk_weekly_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:
-    """§8.10 — evidence-linked notes; no invented 0–10 scores."""
-    def slot(label: str, hits: list[EventRow]) -> dict[str, Any]:
-        if not hits:
-            return {
-                "score": None,
-                "score_status": "NOT_AVAILABLE",
-                "display": f"{MISSING_SOFT}（无0–10模型）",
-                "events": [],
-            }
-        return {
-            "score": None,
-            "score_status": "NOT_SCORED",
-            "display": format_event_hits(session, hits),
-            "events": [h.event_id for h in hits],
-            "note": f"{label}：有线索但未启用量化评分公式",
-        }
+def risk_weekly_section(
+    session: Session,
+    rows: list[EventRow],
+    *,
+    as_of: date | None = None,
+    settings: Any | None = None,
+    use_llm: bool = False,
+) -> dict[str, Any]:
+    """§8.10 — Gap E Python risk rules (reuse daily engine)."""
+    from indusradar.risk_scores import build_weekly_risk_section
 
-    return {
-        "流动性风险": slot(
-            "流动性",
-            pick_event_rows(rows, topics={"MONETARY", "MACRO"}, keywords=("流动性", "美联储", "fed")),
-        ),
-        "海外订单风险": slot(
-            "海外订单",
-            pick_event_rows(
-                rows,
-                keywords=("砍单", "订单", "延期", "cut"),
-                event_types={"CUT_ORDER", "DELAY", "ORDER"},
-            ),
-        ),
-        "国产替代进度不及预期风险": slot(
-            "国产替代",
-            pick_event_rows(rows, keywords=("国产替代", "验证不及", "导入延期")),
-        ),
-        "一级募资冷却风险": {
-            "score": None,
-            "score_status": "NOT_AVAILABLE",
-            "display": NOT_AVAILABLE_ZH,
-            "note": "无一级募资结构化数据源",
-        },
-    }
+    day = as_of or date.today()
+    return build_weekly_risk_section(
+        session, rows, as_of=day, settings=settings, use_llm=use_llm
+    )
 
 
 def macro_weekly_section(
@@ -281,8 +254,12 @@ def macro_weekly_section(
     cloud_moves: str,
     event_rows: list[EventRow],
     session: Session,
+    as_of: date | None = None,
 ) -> dict[str, Any]:
     """§8.1 global macro — Python week moves + event clues; hard counts NOT_AVAILABLE."""
+    from indusradar.risk_scores import domestic_hedge_slot_for_macro
+
+    day = as_of or date.today()
     return {
         "海外端": {
             "美债收益率周变动": f"2Y {dgs2}；10Y {dgs10}",
@@ -313,11 +290,9 @@ def macro_weekly_section(
                 session,
                 pick_event_rows(event_rows, keywords=("大基金", "国资", "产业基金", "专项债")),
             ),
-            "对冲力度打分": {
-                "score": None,
-                "score_status": "NOT_AVAILABLE",
-                "display": "无统一模型，不做0–10伪精确打分",
-            },
+            "对冲力度打分": domestic_hedge_slot_for_macro(
+                session, event_rows, as_of=day
+            ),
         },
     }
 

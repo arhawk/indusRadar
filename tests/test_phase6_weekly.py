@@ -150,7 +150,7 @@ def test_weekly_report_reuse_and_sections(tmp_path, monkeypatch):
         )
 
         report = build_weekly_report(session, wid, settings=settings, use_llm=False)
-        assert report.prompt_version == "weekly_outline_v4"
+        assert report.prompt_version == "weekly_outline_v5"
         assert "3_细分赛道周度量化数据" in report.sections
         optical = report.sections["3_细分赛道周度量化数据"]["光模块&光芯片"]
         assert optical["800G/1.6T周度报价变化"]["status"] == "NOT_AVAILABLE"

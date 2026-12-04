@@ -1,7 +1,8 @@
 """Phase 5 daily outline helpers — industry / portfolio / risk / catalysts.
 
 Hard numeric industry fields stay NOT_AVAILABLE unless a structured source exists.
-Event-backed slots cite evidence; never invent prices, amounts, or 0–10 risk scores.
+Event-backed slots cite evidence; never invent prices or amounts.
+Gap E: §5 risk scores come from Python rules (risk_scores) — never soft-LLM invented.
 """
 
 from __future__ import annotations
@@ -267,68 +268,21 @@ def portfolio_section(
     )
 
 
-def risk_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:
-    """§5 geo/macro risk — evidence-linked notes; no invented 0–10 scores."""
-    cut = pick_event_rows(
-        rows,
-        topics={"EXPORT_CONTROL", "GEOPOLITICS"},
-        keywords=("出口管制", "实体清单", "切割", "制裁", "export"),
-        event_types={"EXPORT_RESTRICTION", "REGULATION"},
-        limit=5,
-    )
-    fed = pick_event_rows(
-        rows,
-        topics={"MONETARY", "MACRO"},
-        keywords=("美联储", "fed", "降息", "加息", "流动性", "fomc"),
-        limit=5,
-    )
-    order_cut = pick_event_rows(
-        rows,
-        keywords=("砍单", "cut order", "需求下滑", "订单取消"),
-        event_types={"CUT_ORDER", "DELAY"},
-        limit=5,
-    )
-    policy = pick_event_rows(
-        rows,
-        topics={"MACRO"},
-        keywords=("产业政策", "补贴", "国产替代", "专项债", "对冲"),
-        event_types={"REGULATION"},
-        limit=5,
-    )
+def risk_section(
+    session: Session,
+    rows: list[EventRow],
+    *,
+    as_of: date | None = None,
+    settings: Any | None = None,
+    use_llm: bool = True,
+) -> dict[str, Any]:
+    """§5 geo/macro risk — Gap E Python rules + Jev class + GPT explain."""
+    from indusradar.risk_scores import build_daily_risk_section
 
-    def slot(label: str, hits: list[EventRow]) -> dict[str, Any]:
-        if not hits:
-            return {
-                "score": None,
-                "score_status": "NOT_AVAILABLE",
-                "display": f"{MISSING_SOFT}（无0–10模型，不做伪精确打分）",
-                "evidence_refs": [],
-                "events": [],
-            }
-        refs: list[str] = []
-        events_out: list[str] = []
-        for h in hits:
-            events_out.append(event_line(h))
-            refs.extend(evidence_refs_for(session, h.event_id, limit=2))
-        return {
-            "score": None,
-            "score_status": "NOT_SCORED",
-            "display": "；".join(events_out),
-            "evidence_refs": refs[:8],
-            "events": [h.event_id for h in hits],
-            "note": f"{label}：有事件线索但未启用量化评分公式",
-        }
-
-    return {
-        "海外切割风险": slot("海外切割", cut),
-        "美联储流动性风险": slot("美联储流动性", fed),
-        "海外砍单风险": slot("海外砍单", order_cut),
-        "国内对冲政策力度": slot("国内政策", policy),
-        "说明": (
-            "风险分项不输出伪精确 0–10；有事件则附 evidence_refs。"
-            "评分公式未配置时 score=null / NOT_AVAILABLE。"
-        ),
-    }
+    day = as_of or date.today()
+    return build_daily_risk_section(
+        session, rows, as_of=day, settings=settings, use_llm=use_llm
+    )
 
 
 def catalysts_from_events(rows: list[EventRow], *, limit: int = 5) -> list[str]:
