@@ -389,3 +389,51 @@ class IndustryHardObservationRow(Base):
     metadata_json: Mapped[str] = mapped_column(Text, default="{}")
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class IndexDefinitionRow(Base):
+    """Custom index methodology registry (architecture master §10.9)."""
+
+    __tablename__ = "index_definitions"
+    __table_args__ = (UniqueConstraint("index_id", name="uq_index_definition"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    index_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    index_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    methodology: Mapped[str] = mapped_column(String(128), nullable=False)
+    # equal_weight_mean_close | equal_weight_returns | …
+    constituents_json: Mapped[str] = mapped_column(Text, default="[]")
+    weights_json: Mapped[str] = mapped_column(Text, default='"equal"')
+    base_value: Mapped[float | None] = mapped_column(Float)
+    effective_date: Mapped[date | None] = mapped_column(Date)
+    methodology_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    market: Mapped[str | None] = mapped_column(String(8))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CalculatedMetricRow(Base):
+    """Persisted derived metric values (architecture master §10.10)."""
+
+    __tablename__ = "calculated_metrics"
+    __table_args__ = (
+        UniqueConstraint(
+            "metric_name",
+            "metric_date",
+            "calculation_method",
+            name="uq_calculated_metric",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    metric_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    metric_date: Mapped[date] = mapped_column(Date, nullable=False)
+    metric_value: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str | None] = mapped_column(String(64))
+    calculation_method: Mapped[str] = mapped_column(String(128), nullable=False)
+    methodology_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    input_refs_json: Mapped[str] = mapped_column(Text, default="[]")
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    # available | partial | unavailable | NOT_AVAILABLE
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

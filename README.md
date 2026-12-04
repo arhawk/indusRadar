@@ -29,7 +29,8 @@ indusradar generate-weekly --week 2026-W49
 # or one-shot:
 indusradar run-daily --date 2026-12-01
 indusradar run-weekly --week 2026-W49
-indusradar cron-hint   # print crontab examples
+indusradar cron-hint   # crontab / calendar hints (no LaunchAgents)
+indusradar sync-index-defs  # upsert config/index_definitions.yaml → DB
 indusradar viewer      # http://127.0.0.1:8501
 ```
 
@@ -37,6 +38,7 @@ Outputs: `output/daily/*.md|docx|pdf`, `output/weekly/*.md|docx|pdf`.
 Daily/weekly chapters follow `template_original/算力_半导体_光模块投研日报与周报.docx`
 (human-readable slots; missing → 暂无可靠公开数据). Macro prefers FRED CSV, with
 labeled Yahoo proxies when FRED lags/unreachable.
+Data dictionary: `docs/DATA_DICTIONARY.md`. Schedule: `docs/SCHEDULE.md`.
 Viewer **Reports** tab lists files, previews Markdown, and offers Markdown / PDF download
 (PDF via LibreOffice from DOCX when missing).
 

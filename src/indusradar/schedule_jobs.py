@@ -137,9 +137,23 @@ def run_weekly_pipeline(
     }
 
 
-CRON_HINT = """# Asia/Shanghai examples (edit times after your market close buffers)
-# Daily pipeline weekdays 18:30
+CRON_HINT = """# indusRadar schedule / calendar hints (architecture master §15)
+# Timezone: Asia/Shanghai for the shell crontab clock.
+# NO LaunchAgents / login items — use user crontab or a container cron only.
+#
+# Markets have independent calendars:
+#   CN (A-share): Asia/Shanghai session; collect after CN close + buffer.
+#   US: America/New_York session; US bars may still be partial at CN 18:30.
+# Prefer run-daily after BOTH closes (or accept partial US and regenerate).
+#
+# --- example crontab (edit paths / buffers) ---
+# Daily pipeline weekdays 18:30 Asia/Shanghai
 30 18 * * 1-5 cd ~/gh/indusRadar && . .venv/bin/activate && indusradar run-daily >> data/cron-daily.log 2>&1
-# Weekly Saturday 10:00
+# Optional late US refresh (weekdays 06:30 next calendar day Asia/Shanghai ≈ US evening)
+30 6 * * 2-6 cd ~/gh/indusRadar && . .venv/bin/activate && indusradar run-daily --no-collect >> data/cron-daily-us.log 2>&1
+# Weekly Saturday 10:00 Asia/Shanghai (reuses stored bars/events; no market re-collect)
 0 10 * * 6 cd ~/gh/indusRadar && . .venv/bin/activate && indusradar run-weekly >> data/cron-weekly.log 2>&1
+#
+# Config mirrors: config/sources.example.yaml → schedule.*
+# Docs: docs/SCHEDULE.md
 """

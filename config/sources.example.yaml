@@ -11,8 +11,16 @@ llm:
 schedule:
   timezone: Asia/Shanghai
   daily_cron: "30 18 * * 1-5"
+  daily_us_refresh_cron: "30 6 * * 2-6"
   weekly_cron: "0 10 * * 6"
-  note: "A股/美股独立收盘后再采；缓冲可配置"
+  calendar:
+    cn_market: Asia/Shanghai
+    us_market: America/New_York
+    note: "独立交易日历；禁止假设 A/美股同时收盘完成"
+  launch_agents: false
+  note: >-
+    仅文档化 crontab 提示（indusradar cron-hint / docs/SCHEDULE.md）。
+    不安装 LaunchAgents / 开机登录项。A股收盘后采 + 可选次日美股刷新。
 
 sources:
   - source_id: mock_market

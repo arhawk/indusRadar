@@ -1,0 +1,32 @@
+# First-class custom index definitions (architecture master §10.9 / §13).
+# Sync into SQLite `index_definitions` via indusradar sync-index-defs / daily pipeline.
+# Never invent prices: incomplete constituent days skip writing a level.
+
+methodology_version: "1.0"
+
+indices:
+  - index_id: cn_optical_module
+    index_name: 光模块自定义等权篮子
+    methodology: equal_weight_mean_close
+    constituents: ["300308", "300502", "002281"]
+    weights: equal
+    base_value: null
+    effective_date: "2024-01-01"
+    market: CN
+    enabled: true
+    notes: >-
+      无稳定官方光模块指数；等权收盘价均值（中际旭创/新易盛/光迅科技）。
+      成分缺收盘则当日不写点位。不得称为官方指数。
+
+  - index_id: us_ai_compute
+    index_name: AI算力自建等权指数
+    methodology: equal_weight_returns
+    constituents: ["NVDA", "AMD", "AVGO"]
+    weights: equal
+    base_value: 100.0
+    effective_date: "2024-01-01"
+    market: US
+    enabled: true
+    notes: >-
+      R_t=成分日收益等权均值；I_t=I_(t-1)*(1+R_t)；基期100。
+      非官方指数；缺成分则不写当日点位。

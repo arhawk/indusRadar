@@ -57,6 +57,17 @@ def compute_market_core_derived(
 
     settings = settings or get_settings()
     watchlist = load_watchlist(settings.watchlist_path)
+    from indusradar.index_registry import (
+        persist_market_core_calculated_metrics,
+        sync_index_definitions,
+    )
+
+    # Keep §10.9 index_definitions in sync with YAML (idempotent).
+    try:
+        idx_sync = sync_index_definitions(session, settings=settings)
+    except FileNotFoundError:
+        idx_sync = {"created": 0, "updated": 0, "total": 0}
+
     n_sent = compute_ai_sentiment(session, trade_date, watchlist=watchlist)
 
     # Backfill optical basket + AI equal-weight-return index from history_start..trade_date.
@@ -75,12 +86,15 @@ def compute_market_core_derived(
     ai_rows = build_equal_weight_return_indices(session, days, watchlist)
     n_idx = upsert_market_observations(session, ai_rows) if ai_rows else 0
     session.flush()
+    n_calc = persist_market_core_calculated_metrics(session, trade_date)
     return {
         "sentiment": n_sent,
         "optical_index_rows": len(optical_rows),
         "optical_index_written": n_optical,
         "ai_index_rows": len(ai_rows),
         "ai_index_written": n_idx,
+        "index_definitions_synced": idx_sync.get("total", 0),
+        "calculated_metrics_written": n_calc,
     }
 
 

@@ -279,8 +279,20 @@ def run_weekly(
 
 @app.command("cron-hint")
 def cron_hint() -> None:
-    """Print example crontab lines for local scheduling."""
+    """Print crontab / calendar hints (no LaunchAgents). See docs/SCHEDULE.md."""
     console.print(CRON_HINT)
+
+
+@app.command("sync-index-defs")
+def sync_index_defs() -> None:
+    """Upsert config/index_definitions.yaml into SQLite index_definitions."""
+    from indusradar.index_registry import sync_index_definitions
+
+    settings = get_settings()
+    init_db(settings)
+    with get_session(settings) as session:
+        result = sync_index_definitions(session, settings=settings)
+    console.print(result)
 
 
 @app.command("jev-list")
