@@ -99,11 +99,27 @@ def run_weekly_pipeline(
     *,
     settings: Settings | None = None,
     use_llm: bool = True,
+    recompute_metrics: bool = True,
 ) -> dict:
+    """Weekly report from stored daily metrics/events — never re-collects market bars.
+
+    Optionally recomputes ``daily_metrics`` for weekdays that already have
+    ``market_observations`` (fill gaps without network collect).
+    """
+    from indusradar.reports.weekly import week_range
+
     settings = settings or get_settings()
     wid = week_id or week_id_for(last_weekday())
+    start, end = week_range(wid)
     init_db(settings)
+    metrics_days = 0
     with get_session(settings) as session:
+        if recompute_metrics:
+            day = start
+            while day <= end:
+                if day.weekday() < 5:
+                    metrics_days += compute_daily_metrics(session, day)
+                day += timedelta(days=1)
         report = build_weekly_report(session, wid, settings=settings, use_llm=use_llm)
         out_dir = REPO_ROOT / "output" / "weekly"
         md, docx = write_weekly_artifacts(report, out_dir)
@@ -112,6 +128,9 @@ def run_weekly_pipeline(
         "report_id": report.report_id,
         "markdown": str(md),
         "docx": str(docx),
+        "recollected": False,
+        "metrics_rows_touched": metrics_days,
+        "note": "Weekly reuses stored bars/events; no market re-collect",
     }
 
 

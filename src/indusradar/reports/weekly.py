@@ -1,4 +1,4 @@
-"""Weekly report aligned to Word template weekly chapters — human slots, no invented returns."""
+"""Weekly report — reuses daily metrics/events/theses (Phase 6 / master §8). No re-collect."""
 
 from __future__ import annotations
 
@@ -12,12 +12,22 @@ from sqlalchemy.orm import Session
 from indusradar.config_loader import load_watchlist
 from indusradar.db.models import DailyMetricRow, MacroObservationRow, ReportRunRow
 from indusradar.llm.deepseek import DeepSeekClient
-from indusradar.reports.daily import MISSING, NO_NEW
-from indusradar.reports.event_window import events_in_window
+from indusradar.reports.event_window import event_rows_in_window, events_in_window
+from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
+from indusradar.reports.weekly_slots import (
+    ASSUMPTION_TAG,
+    event_week_history,
+    macro_weekly_section,
+    risk_weekly_section,
+    scenario_stress_section,
+    segment_sections,
+)
 from indusradar.schemas import Evidence, WeeklyReport
 from indusradar.settings import Settings, get_settings
+from indusradar.theses import list_theses, review_theses_for_week
 
-PROMPT_VERSION = "weekly_outline_v3"
+PROMPT_VERSION = "weekly_outline_v4"
+MISSING = MISSING_SOFT
 
 OUTLINE_ORDER = [
     "1_本周一句话定量总结",
@@ -29,6 +39,8 @@ OUTLINE_ORDER = [
     "7_本周风险量化汇总",
     "8_下周实操动作",
     "9_周度产业认知迭代",
+    "研究假设复核",
+    "本周重要事件历史",
     "固定备注池",
 ]
 
@@ -53,6 +65,7 @@ def build_weekly_report(
     settings: Settings | None = None,
     use_llm: bool = True,
 ) -> WeeklyReport:
+    """Build weekly report from stored metrics/events/theses — never re-collects market bars."""
     settings = settings or get_settings()
     start, end = week_range(week_id)
     watchlist = load_watchlist(settings.watchlist_path)
@@ -63,6 +76,7 @@ def build_weekly_report(
             DailyMetricRow.trade_date <= end,
         )
     ).all()
+    event_rows = event_rows_in_window(session, start, end, limit=80)
     events = events_in_window(session, start, end, limit=80)
 
     by_sym: dict[tuple[str, str], list[DailyMetricRow]] = {}
@@ -84,11 +98,12 @@ def build_weekly_report(
                 "to": rows[-1].trade_date.isoformat(),
                 "pct_week": pct,
                 "provider": rows[-1].provider,
+                "n_days": len(rows),
             }
         )
         week_move_lines.append(
             f"{symbol} ({market}) {rows[0].trade_date}→{rows[-1].trade_date}: "
-            f"{pct:+.2f}% | {rows[-1].provider}"
+            f"{pct:+.2f}% | {rows[-1].provider} | n={len(rows)}"
         )
 
     missing: list[str] = []
@@ -108,8 +123,7 @@ def build_weekly_report(
             .order_by(MacroObservationRow.observation_date.asc())
         ).all()
         if not rows:
-            return MISSING
-        # Prefer fred_csv within same dates
+            return NOT_AVAILABLE_ZH
         by_day: dict[date, MacroObservationRow] = {}
         for r in rows:
             prev = by_day.get(r.observation_date)
@@ -140,122 +154,96 @@ def build_weekly_report(
         "cn_optical_module",
     ]
     key_lines = [ln for ln in week_move_lines if any(s in ln for s in key_syms)]
+    cloud_moves = "；".join(
+        ln
+        for ln in week_move_lines
+        if any(s in ln for s in ("NVDA", "MSFT", "AMZN", "GOOGL", "META"))
+    )
+
+    # Thesis registry update (soft-fail without LLM)
+    thesis_reviews = review_theses_for_week(
+        session, week_id, event_rows, settings=settings, use_llm=use_llm
+    )
+    history = event_week_history(event_rows)
+    segments = segment_sections(session, event_rows, week_move_lines)
+
+    # Track hard NOT_AVAILABLE for transparency
+    for seg_name, slots in segments.items():
+        if str(seg_name).startswith("_") or not isinstance(slots, dict):
+            continue
+        for fname, fval in slots.items():
+            if isinstance(fval, dict) and fval.get("status") == "NOT_AVAILABLE":
+                missing.append(f"weekly:{seg_name}:{fname}")
 
     outline: dict[str, Any] = {
         "1_本周一句话定量总结": {
-            "本周赛道核心趋势（量化）": (
-                "；".join(key_lines[:6]) if key_lines else MISSING
-            ),
+            "本周赛道核心趋势（量化）": ("；".join(key_lines[:6]) if key_lines else NOT_AVAILABLE_ZH),
             "本周最大预期差": MISSING,
             "本周资金行为": MISSING,
+            "reuse_note": "周变化由已存 daily_metrics 首末收盘计算；未重新采集行情。",
         },
-        "2_全局宏观数据": {
-            "海外端": {
-                "美债收益率周变动": f"2Y {macro_change('DGS2')}；10Y {macro_change('DGS10')}",
-                "美元指数周变动": macro_change("DTWEXBGS"),
-                "美联储表态/会议要点": MISSING,
-                "英伟达&北美云厂商周度走势": (
-                    "；".join(ln for ln in week_move_lines if any(
-                        s in ln for s in ("NVDA", "MSFT", "AMZN", "GOOGL", "META")
-                    ))
-                    or MISSING
-                ),
-                "海外AI订单情绪": MISSING,
-            },
-            "国内端": {
-                "国内算力政策落地条数": MISSING,
-                "地方智算招标总规模": MISSING,
-                "半导体大基金/国资动态": MISSING,
-                "对冲力度打分": "无统一模型，不做0–10伪精确打分",
-            },
-        },
-        "3_细分赛道周度量化数据": {
-            "光模块&光芯片": {
-                "800G/1.6T周度报价变化": MISSING,
-                "头部厂商长协落地情况": MISSING,
-                "北美客户砍单/延期真实比例": MISSING,
-                "熹联/珠海华芯/行业路线迭代进度": MISSING,
-                "本周地缘风险影响": MISSING,
-                "相关公开标的周涨跌": (
-                    "；".join(ln for ln in week_move_lines if any(
-                        s in ln for s in ("300308", "300502", "002281", "cn_optical_module")
-                    ))
-                    or MISSING
-                ),
-            },
-            "HBM&先进封测": {
-                "本周HBM价格环比": MISSING,
-                "国内封测厂稼动率变化": MISSING,
-                "新产能落地进度": MISSING,
-                "国产替代验证节点": MISSING,
-            },
-            "半导体设备": {
-                "本周设备招标金额": MISSING,
-                "国产替代导入比例变化": MISSING,
-                "海外管制新增条款": MISSING,
-                "公开标的周涨跌": (
-                    "；".join(ln for ln in week_move_lines if "002371" in ln or "688981" in ln)
-                    or MISSING
-                ),
-            },
-            "AI推理/存储算力": {
-                "AI SSD本周迭代&对标数据": MISSING,
-                "专用ASIC行业进展": MISSING,
-                "推理算力需求变化": MISSING,
-            },
-            "机器人触觉&精密制造": {
-                "行业订单周度变化": MISSING,
-                "北美生态依赖风险更新": MISSING,
-                "量产/良率最新数据": MISSING,
-            },
-        },
+        "2_全局宏观数据": macro_weekly_section(
+            dgs2=macro_change("DGS2"),
+            dgs10=macro_change("DGS10"),
+            dollar=macro_change("DTWEXBGS"),
+            cloud_moves=cloud_moves,
+            event_rows=event_rows,
+            session=session,
+        ),
+        "3_细分赛道周度量化数据": segments,
         "4_二级标的周度跟踪": {
-            "涨跌幅清单": week_move_lines or [MISSING],
+            "涨跌幅清单": week_move_lines or [NOT_AVAILABLE_ZH],
             "催化/利空": [
                 f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in events[:8]
             ]
             or [NO_NEW],
             "本周事件数": len(events),
-            "下周支撑压力位": MISSING,
+            "下周支撑压力位": {
+                "value": None,
+                "status": "NOT_AVAILABLE",
+                "display": NOT_AVAILABLE_ZH,
+                "note": "无独立技术指标算法，禁止 GPT 凭空生成价位",
+            },
             "配置评级": "仅待人工审核，不自动评级",
         },
         "5_一级组合周度优先级": {
-            "原则": "现金底盘＞战略卡位＞博弈观察＞延后观望（用户框架，未独立验证）",
-            "本周优先配置池": MISSING,
-            "本周中性观察池": [e.name for e in watchlist.entities if e.enabled] or MISSING,
-            "本周延后配置池": MISSING,
-            "说明": "一级私营观察池为 news_only；无可靠公开数据不编造订单/稼动率。",
+            "原则": "现金底盘＞战略卡位＞博弈观察＞延后观望（用户框架假设，未独立验证）",
+            "本周优先配置池": NOT_AVAILABLE_ZH,
+            "本周中性观察池": [e.name for e in watchlist.entities if e.enabled]
+            or NOT_AVAILABLE_ZH,
+            "本周延后配置池": NOT_AVAILABLE_ZH,
+            "说明": "一级私营观察池为 news_only；人工确认最终配置；无可靠公开数据不编造。",
         },
-        "6_三大情景压力测试": {
-            "温和情景（地缘缓和）": "定性：缺少组合权重，不计算组合收益率。",
-            "中度情景（分层切割）": "定性：高端训练链承压、推理/本土算力相对韧性（框架备注）。",
-            "硬切割情景（极端脱钩）": "定性：北美高依赖收入弹性风险上升；不做伪精确敞口测算。",
-        },
-        "7_本周风险量化汇总": {
-            "流动性风险": MISSING + "（无0–10模型）",
-            "海外订单风险": MISSING + "（无0–10模型）",
-            "国产替代进度不及预期风险": MISSING + "（无0–10模型）",
-            "一级募资冷却风险": MISSING + "（无0–10模型）",
-        },
+        "6_三大情景压力测试": scenario_stress_section(),
+        "7_本周风险量化汇总": risk_weekly_section(session, event_rows),
         "8_下周实操动作": {
-            "重点尽调标的": MISSING,
-            "重点拿额度标的": MISSING,
+            "重点尽调标的": NOT_AVAILABLE_ZH,
+            "重点拿额度标的": NOT_AVAILABLE_ZH,
             "需要降仓/观望标的": "仅待人工审核，不自动形成交易指令",
-            "重点跟踪催化事件": [
-                f"{e.title} ({e.event_id})" for e in events[:5]
-            ]
-            or [MISSING],
+            "重点跟踪催化事件": [f"{e.title} ({e.event_id})" for e in events[:5]]
+            or [NOT_AVAILABLE_ZH],
         },
         "9_周度产业认知迭代": {
             "相对上周变化": MISSING,
             "逻辑修正": MISSING,
             "误区修正": MISSING,
             "新产业真相": MISSING,
+            "linked_event_ids": [h["event_id"] for h in history[:8]],
+        },
+        "研究假设复核": {
+            "disclaimer": "研究假设可被证伪；备注池内容不是事实",
+            "reviews": thesis_reviews,
+            "registry_count": len(list_theses(session)),
+        },
+        "本周重要事件历史": {
+            "note": "复用事件库 first_seen_at / last_updated_at，保留周内演变",
+            "events": history or [{"display": NO_NEW}],
         },
         "固定备注池": {
-            "source": "user_supplied_framework",
-            "disclaimer": "研究框架备注（用户提供，未独立验证）",
+            "source": "research_thesis_registry",
+            "disclaimer": "已迁移为研究假设登记；不得当作已证实事实写入结论",
             "notes": [n.get("text") or n.get("id") for n in (watchlist.investor_notes or [])],
+            "assumption_tag": ASSUMPTION_TAG,
         },
     }
 
@@ -275,7 +263,9 @@ def build_weekly_report(
         summary = soft["summary"]
     else:
         summary = (
-            f"{week_id} 周报草稿：{len(week_move_lines)} 个标的周变化，{len(events)} 条事件。"
+            f"{week_id} 周报草稿：{len(week_move_lines)} 个标的周变化，"
+            f"{len(events)} 条事件，{len(thesis_reviews)} 条假设复核。"
+            f" {ASSUMPTION_TAG}"
         )
     if soft.get("expected_gap"):
         outline["1_本周一句话定量总结"]["本周最大预期差"] = soft["expected_gap"]
@@ -322,7 +312,7 @@ def _llm_soft(
     events: list,
     settings: Settings,
 ) -> dict[str, Any]:
-    del outline  # numeric outline already fixed; LLM only soft narrative
+    del outline
     payload = {
         "week_moves": week_moves[:40],
         "events": [
@@ -334,16 +324,20 @@ def _llm_soft(
             }
             for e in events[:20]
         ],
+        "rules": [
+            "禁止编造收益率/仓位/支撑压力位",
+            "缺数据写 NOT_AVAILABLE / 暂无可靠公开数据",
+            "情景与假设不得写成事实",
+        ],
     }
     user = (
         "只返回软性 JSON："
         '{"summary":str,"expected_gap":str,"fund_behavior":str,'
-        '"cognition":{"相对上周变化":str,"逻辑修正":str,"误区修正":str,"新产业真相":str}}。'
-        "禁止编造收益率/仓位；缺数据写暂无可靠公开数据。\n"
+        '"cognition":{"相对上周变化":str,"逻辑修正":str,"误区修正":str,"新产业真相":str}}。\n'
         f"{json.dumps(payload, ensure_ascii=False)}"
     )
     client = DeepSeekClient(settings)
     return client.generate_json(
-        system_prompt="你是 indusRadar 周报编辑。",
+        system_prompt="你是 indusRadar 周报编辑。数字已给定；假设须标明非事实。",
         user_prompt=user,
     ).parsed

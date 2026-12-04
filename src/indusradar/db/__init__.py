@@ -7,7 +7,9 @@ from indusradar.db.models import (
     MarketObservationRow,
     RawDocumentRow,
     ReportRunRow,
+    ResearchThesisRow,
     SourceHealthRow,
+    ThesisReviewRow,
 )
 from indusradar.db.session import get_engine, get_session, init_db
 
@@ -20,7 +22,9 @@ __all__ = [
     "MarketObservationRow",
     "RawDocumentRow",
     "ReportRunRow",
+    "ResearchThesisRow",
     "SourceHealthRow",
+    "ThesisReviewRow",
     "get_engine",
     "get_session",
     "init_db",

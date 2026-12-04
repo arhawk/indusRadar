@@ -308,3 +308,40 @@ class GptAnalysisRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="ok")
     # ok | skipped | not_configured | error
+
+
+class ResearchThesisRow(Base):
+    """Research thesis registry (architecture master §9 / §10.12)."""
+
+    __tablename__ = "research_theses"
+    __table_args__ = (UniqueConstraint("thesis_id", name="uq_thesis_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    thesis_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    # Lifecycle: ACTIVE | UNDER_REVIEW | REJECTED | CONFIRMED
+    status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
+    # Last weekly review: CONFIRMED | WEAKENED | INVALIDATED | UNCHANGED | NEEDS_REVIEW
+    last_review_status: Mapped[str | None] = mapped_column(String(32))
+    confidence: Mapped[float | None] = mapped_column(Float)
+    supporting_events_json: Mapped[str] = mapped_column(Text, default="[]")
+    opposing_events_json: Mapped[str] = mapped_column(Text, default="[]")
+    owner_notes: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(64), default="user_supplied_framework")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ThesisReviewRow(Base):
+    """Weekly thesis review history (append-only)."""
+
+    __tablename__ = "thesis_reviews"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    thesis_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    week_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    review_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    event_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
