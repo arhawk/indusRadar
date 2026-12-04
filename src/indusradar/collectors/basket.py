@@ -9,16 +9,24 @@ from sqlalchemy.orm import Session
 
 from indusradar.config_loader import WatchlistConfig
 from indusradar.db.models import MarketObservationRow
+from indusradar.market_quality import (
+    DATA_STATUS_AVAILABLE,
+    DATA_STATUS_COMPLETE,
+    DATA_STATUS_PARTIAL,
+    INDEX_METHODOLOGY_VERSION,
+    PROVIDER_PREF,
+    coverage_status,
+    coverage_to_data_status,
+    safe_return_1d,
+)
 from indusradar.schemas import MarketObservation
 
 # Constituent close pick order. yfinance + yahoo_chart = Yahoo 体系备用 (not cross-validation).
-PROVIDER_PREF = [
-    "baostock",
-    "akshare",
-    "yfinance",
-    "yahoo_chart",  # Yahoo 体系备用
-    "eastmoney_kline",
-]
+# Re-export shared pref (baostock…eastmoney_kline only for constituent closes).
+CONSTITUENT_PROVIDER_PREF = [p for p in PROVIDER_PREF if p not in {
+    "basket_equal_weight",
+    "index_equal_weight_returns",
+}]
 
 
 def build_equal_weight_baskets(
@@ -26,7 +34,11 @@ def build_equal_weight_baskets(
     trade_dates: list[date],
     config: WatchlistConfig,
 ) -> list[MarketObservation]:
-    """Mean-of-closes baskets (optical). Skip incomplete days; reuse existing method."""
+    """Mean-of-closes baskets (optical). Incomplete day → no invented level (skip write).
+
+    Coverage COMPLETE only when every constituent has a close; otherwise no bar
+    (missing ≠ 0). Callers may inspect skipped days via coverage helpers.
+    """
     indices = [
         i
         for i in config.enabled_indices()
@@ -40,14 +52,16 @@ def build_equal_weight_baskets(
     fetched = datetime.now(timezone.utc)
     out: list[MarketObservation] = []
     for idx in indices:
+        total = len(idx.basket)
         for day in trade_dates:
             closes: list[float] = []
             for sym in idx.basket:
                 row = _best_close(session, sym, idx.market, day)
                 if row and row.close is not None:
                     closes.append(float(row.close))
-            if len(closes) != len(idx.basket):
-                # incomplete basket day — skip rather than invent / silent-drop
+            cov = coverage_status(len(closes), total)
+            if cov != DATA_STATUS_COMPLETE:
+                # Incomplete basket day — skip rather than invent / silent-drop as 0.
                 continue
             level = sum(closes) / len(closes)
             prev = session.scalar(
@@ -60,9 +74,9 @@ def build_equal_weight_baskets(
                 )
                 .order_by(MarketObservationRow.trade_date.desc())
             )
-            pct = None
-            if prev and prev.close:
-                pct = round((level - prev.close) / prev.close * 100, 4)
+            prev_close = float(prev.close) if prev and prev.close is not None else None
+            ret = safe_return_1d(level, prev_close)
+            pct = round(ret * 100, 4) if ret is not None else None
             out.append(
                 MarketObservation(
                     symbol=idx.id,
@@ -71,6 +85,8 @@ def build_equal_weight_baskets(
                     trade_date=day,
                     timezone="Asia/Shanghai" if idx.market == "CN" else "America/New_York",
                     close=round(level, 4),
+                    previous_close=prev_close,
+                    return_1d=ret,
                     pct_change=pct,
                     currency="CNY" if idx.market == "CN" else "USD",
                     unit="basket_equal_weight",
@@ -81,6 +97,9 @@ def build_equal_weight_baskets(
                     is_delayed=False,
                     is_partial=False,
                     is_mock=False,
+                    data_status=DATA_STATUS_AVAILABLE if ret is not None else DATA_STATUS_PARTIAL,
+                    constituent_coverage=1.0,
+                    methodology_version=INDEX_METHODOLOGY_VERSION,
                 )
             )
     return out
@@ -125,6 +144,7 @@ def build_equal_weight_return_indices(
     out: list[MarketObservation] = []
     for idx in indices:
         base = float(idx.base_level) if idx.base_level is not None else 100.0
+        total = len(idx.basket)
         # Chronological for chain integrity.
         for day in sorted(trade_dates):
             rets: list[float] = []
@@ -135,11 +155,13 @@ def build_equal_weight_return_indices(
                     incomplete = True
                     break
                 prev_close = _previous_close(session, sym, idx.market, day)
-                if prev_close is None or prev_close == 0:
+                ret = safe_return_1d(float(today.close), prev_close)
+                if ret is None:
                     incomplete = True
                     break
-                rets.append((float(today.close) - prev_close) / prev_close)
-            if incomplete or len(rets) != len(idx.basket):
+                rets.append(ret)
+            cov = coverage_status(0 if incomplete else len(rets), total)
+            if incomplete or len(rets) != total or cov != DATA_STATUS_COMPLETE:
                 continue
             r_t = sum(rets) / len(rets)
             prev_idx = session.scalar(
@@ -174,6 +196,8 @@ def build_equal_weight_return_indices(
                     trade_date=day,
                     timezone="America/New_York" if idx.market == "US" else "Asia/Shanghai",
                     close=level,
+                    previous_close=prev_level,
+                    return_1d=round(r_t, 6),
                     pct_change=pct,
                     currency="USD" if idx.market == "US" else "CNY",
                     unit="index_equal_weight_returns",
@@ -184,9 +208,41 @@ def build_equal_weight_return_indices(
                     is_delayed=False,
                     is_partial=False,
                     is_mock=False,
+                    data_status=DATA_STATUS_AVAILABLE,
+                    constituent_coverage=1.0,
+                    methodology_version=INDEX_METHODOLOGY_VERSION,
                 )
             )
     return out
+
+
+def basket_day_coverage(
+    session: Session,
+    *,
+    basket: list[str],
+    market: str,
+    day: date,
+) -> dict[str, object]:
+    """Report COMPLETE/PARTIAL/UNAVAILABLE coverage without inventing a level."""
+    total = len(basket)
+    valid = 0
+    missing: list[str] = []
+    for sym in basket:
+        row = _best_close(session, sym, market, day)
+        if row and row.close is not None:
+            valid += 1
+        else:
+            missing.append(sym)
+    cov = coverage_status(valid, total)
+    return {
+        "coverage": cov,
+        "data_status": coverage_to_data_status(cov),
+        "valid_n": valid,
+        "sample_n": total,
+        "constituent_coverage": (valid / total) if total else 0.0,
+        "missing": missing,
+        "is_partial": cov == DATA_STATUS_PARTIAL or cov == "partial",
+    }
 
 
 def _best_close(
@@ -207,7 +263,11 @@ def _best_close(
         return None
 
     def rank(r: MarketObservationRow) -> int:
-        return PROVIDER_PREF.index(r.provider) if r.provider in PROVIDER_PREF else 99
+        return (
+            CONSTITUENT_PROVIDER_PREF.index(r.provider)
+            if r.provider in CONSTITUENT_PROVIDER_PREF
+            else 99
+        )
 
     return sorted(rows, key=rank)[0]
 
@@ -236,7 +296,11 @@ def _previous_close(
         existing = by_date.get(r.trade_date)
 
         def rank(row: MarketObservationRow) -> int:
-            return PROVIDER_PREF.index(row.provider) if row.provider in PROVIDER_PREF else 99
+            return (
+                CONSTITUENT_PROVIDER_PREF.index(row.provider)
+                if row.provider in CONSTITUENT_PROVIDER_PREF
+                else 99
+            )
 
         if existing is None or rank(r) < rank(existing):
             by_date[r.trade_date] = r

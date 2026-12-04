@@ -341,8 +341,8 @@ def _region_north(block: dict[str, Any]) -> None:
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         net_status = block.get("net_status")
-        if net_status == "suspended":
-            st.metric("净买入", "停披")
+        if net_status in {"suspended", "NOT_DISCLOSED"}:
+            st.metric("净买入", "停披/未披露")
         elif net_status == "available" and block.get("net_yi") is not None:
             st.metric("净买入(亿)", f"{block['net_yi']:+.2f}")
         else:

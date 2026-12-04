@@ -2,31 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from indusradar.db.models import DailyMetricRow, MarketObservationRow
-from indusradar.market_core import (
+from indusradar.market_quality import (
     DATA_STATUS_AVAILABLE,
     DATA_STATUS_PARTIAL,
     DATA_STATUS_UNAVAILABLE,
-    compute_market_core_derived,
+    PROVIDER_PREF,
+    MarketBarMetric,
+    bar_metric_from_row,
+    safe_return_1d,
+    status_for_bar,
 )
+from indusradar.db.models import DailyMetricRow, MarketObservationRow
 from indusradar.settings import Settings, get_settings
-
-# Provider preference for a single displayed close — not cross-validation.
-# yfinance + yahoo_chart are the same Yahoo family (Yahoo 体系备用 / redundancy only).
-PROVIDER_PREF = [
-    "baostock",
-    "akshare",
-    "yfinance",
-    "yahoo_chart",  # Yahoo 体系备用 vs yfinance — not independent cross-check
-    "eastmoney_kline",
-    "basket_equal_weight",
-    "index_equal_weight_returns",
-]
 
 
 def compute_daily_metrics(
@@ -36,7 +28,9 @@ def compute_daily_metrics(
     settings: Settings | None = None,
     history_start: date | None = None,
 ) -> int:
-    """Compute bar metrics then market-core derived (AI sentiment + AI index)."""
+    """Compute bar metrics then market-core derived (AI sentiment + indices)."""
+    from indusradar.market_core import compute_market_core_derived
+
     written = _compute_bar_metrics(session, trade_date)
     compute_market_core_derived(
         session, trade_date, settings=settings or get_settings(), history_start=history_start
@@ -44,6 +38,43 @@ def compute_daily_metrics(
     # Refresh metrics for any newly written index bars on trade_date.
     written += _compute_bar_metrics(session, trade_date)
     return written
+
+
+def compute_metrics_range(
+    session: Session,
+    start: date,
+    end: date,
+    *,
+    settings: Settings | None = None,
+) -> dict[str, int]:
+    """Dated history backfill: metrics + derived for each calendar day in [start, end]."""
+    settings = settings or get_settings()
+    days_done = 0
+    rows_written = 0
+    d = start
+    while d <= end:
+        rows_written += compute_daily_metrics(
+            session, d, settings=settings, history_start=start
+        )
+        days_done += 1
+        d += timedelta(days=1)
+    return {"days": days_done, "rows_written": rows_written}
+
+
+def get_bar_metric(
+    session: Session, symbol: str, trade_date: date, *, market: str | None = None
+) -> MarketBarMetric | None:
+    """Unified quality view for one symbol×date (Phase 1 contract)."""
+    q = select(DailyMetricRow).where(
+        DailyMetricRow.symbol == symbol,
+        DailyMetricRow.trade_date == trade_date,
+    )
+    if market is not None:
+        q = q.where(DailyMetricRow.market == market)
+    row = session.scalar(q)
+    if row is None:
+        return None
+    return bar_metric_from_row(row)
 
 
 def _compute_bar_metrics(session: Session, trade_date: date) -> int:
@@ -86,28 +117,32 @@ def _compute_bar_metrics(session: Session, trade_date: date) -> int:
         if ordered[0][0] != trade_date:
             continue
         today = ordered[0][1]
-        previous_close = ordered[1][1].close if len(ordered) >= 2 else None
-        return_1d = None
+        prev_raw = ordered[1][1].close if len(ordered) >= 2 else None
+        previous_close = float(prev_raw) if prev_raw is not None else None
+        return_1d = safe_return_1d(today.close, previous_close)
         pct_1d = today.pct_change
-        if today.close is not None and previous_close:
-            return_1d = round((today.close - previous_close) / previous_close, 6)
-            if pct_1d is None:
-                pct_1d = round(return_1d * 100, 4)
-        elif pct_1d is not None:
+        if return_1d is not None and pct_1d is None:
+            pct_1d = round(return_1d * 100, 4)
+        elif return_1d is None and pct_1d is not None:
+            # Trust collector pct only when we cannot form a close/prev return.
             return_1d = round(float(pct_1d) / 100.0, 6)
 
         pct_5d = None
-        if len(ordered) >= 5 and today.close and ordered[4][1].close:
+        if len(ordered) >= 5 and today.close is not None:
             base = ordered[4][1].close
-            if base:
-                pct_5d = round((today.close - base) / base * 100, 4)
+            if base is not None and base != 0:
+                pct_5d = round((float(today.close) - float(base)) / float(base) * 100, 4)
 
-        if today.close is None:
+        data_status = status_for_bar(
+            close=today.close,
+            return_1d=return_1d,
+            is_partial_source=bool(today.is_partial),
+        )
+        # Observation-level status (e.g. incomplete basket) wins when stricter.
+        if today.data_status == DATA_STATUS_UNAVAILABLE:
             data_status = DATA_STATUS_UNAVAILABLE
-        elif return_1d is None:
+        elif today.data_status == DATA_STATUS_PARTIAL and data_status == DATA_STATUS_AVAILABLE:
             data_status = DATA_STATUS_PARTIAL
-        else:
-            data_status = DATA_STATUS_AVAILABLE
 
         existing = session.scalar(
             select(DailyMetricRow).where(
@@ -118,7 +153,7 @@ def _compute_bar_metrics(session: Session, trade_date: date) -> int:
         )
         fields = dict(
             close=today.close,
-            previous_close=float(previous_close) if previous_close is not None else None,
+            previous_close=previous_close,
             return_1d=return_1d,
             pct_change_1d=pct_1d,
             pct_change_5d=pct_5d,

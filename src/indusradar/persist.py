@@ -33,6 +33,8 @@ def upsert_market_observations(session: Session, rows: list[MarketObservation]) 
             existing.high = obs.high
             existing.low = obs.low
             existing.close = obs.close
+            existing.previous_close = obs.previous_close
+            existing.return_1d = obs.return_1d
             existing.pct_change = obs.pct_change
             existing.volume = obs.volume
             existing.fetched_at = obs.fetched_at
@@ -40,6 +42,9 @@ def upsert_market_observations(session: Session, rows: list[MarketObservation]) 
             existing.is_mock = obs.is_mock
             existing.source_id = obs.source_id
             existing.source_url = obs.source_url
+            existing.data_status = obs.data_status
+            existing.constituent_coverage = obs.constituent_coverage
+            existing.methodology_version = obs.methodology_version
         else:
             session.add(
                 MarketObservationRow(
@@ -52,6 +57,8 @@ def upsert_market_observations(session: Session, rows: list[MarketObservation]) 
                     high=obs.high,
                     low=obs.low,
                     close=obs.close,
+                    previous_close=obs.previous_close,
+                    return_1d=obs.return_1d,
                     pct_change=obs.pct_change,
                     volume=obs.volume,
                     currency=obs.currency,
@@ -62,6 +69,9 @@ def upsert_market_observations(session: Session, rows: list[MarketObservation]) 
                     is_delayed=obs.is_delayed,
                     is_partial=obs.is_partial,
                     is_mock=obs.is_mock,
+                    data_status=obs.data_status,
+                    constituent_coverage=obs.constituent_coverage,
+                    methodology_version=obs.methodology_version,
                 )
             )
             written += 1

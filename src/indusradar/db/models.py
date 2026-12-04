@@ -28,6 +28,8 @@ class MarketObservationRow(Base):
     high: Mapped[float | None] = mapped_column(Float)
     low: Mapped[float | None] = mapped_column(Float)
     close: Mapped[float | None] = mapped_column(Float)
+    previous_close: Mapped[float | None] = mapped_column(Float)
+    return_1d: Mapped[float | None] = mapped_column(Float)
     pct_change: Mapped[float | None] = mapped_column(Float)
     volume: Mapped[float | None] = mapped_column(Float)
     currency: Mapped[str | None] = mapped_column(String(8))
@@ -38,6 +40,10 @@ class MarketObservationRow(Base):
     is_delayed: Mapped[bool] = mapped_column(Boolean, default=False)
     is_partial: Mapped[bool] = mapped_column(Boolean, default=False)
     is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+    data_status: Mapped[str | None] = mapped_column(String(32))
+    # available | partial | unavailable (raw bar quality; metrics is canonical)
+    constituent_coverage: Mapped[float | None] = mapped_column(Float)
+    methodology_version: Mapped[str | None] = mapped_column(String(32))
 
 
 class MacroObservationRow(Base):
@@ -121,10 +127,14 @@ class BoardSentimentRow(Base):
     as_of: Mapped[date] = mapped_column(Date, nullable=False)
     level: Mapped[str | None] = mapped_column(String(16))
     median_pct: Mapped[float | None] = mapped_column(Float)
+    mean_pct: Mapped[float | None] = mapped_column(Float)
     advance_ratio: Mapped[float | None] = mapped_column(Float)
+    decline_ratio: Mapped[float | None] = mapped_column(Float)
     sample_n: Mapped[int] = mapped_column(Integer, default=0)
     valid_n: Mapped[int] = mapped_column(Integer, default=0)
     advance_n: Mapped[int] = mapped_column(Integer, default=0)
+    decline_n: Mapped[int] = mapped_column(Integer, default=0)
+    extreme_n: Mapped[int] = mapped_column(Integer, default=0)
     data_status: Mapped[str] = mapped_column(String(32), nullable=False)
     # available | partial | unavailable
     constituents_json: Mapped[str] = mapped_column(Text, default="[]")

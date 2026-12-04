@@ -16,8 +16,17 @@ from indusradar.settings import Settings, clear_settings_cache
 def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
     monkeypatch.delenv("JEV_API_KEY", raising=False)
     monkeypatch.delenv("INDUSRADAR_JEV_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "indusradar.jev.adapter.read_jev_env",
+        lambda *_a, **_k: {
+            ENV_JEV_API_KEY: "",
+            ENV_JEV_BASE_URL: "https://api.jev.ai",
+            ENV_JEV_MODEL: "",
+        },
+    )
     clear_settings_cache()
     settings = Settings(
+        _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="",
         jev_base_url="https://api.jev.ai",
@@ -39,7 +48,16 @@ def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
 def test_adapter_raise_if_missing(tmp_path, monkeypatch):
     monkeypatch.delenv("JEV_API_KEY", raising=False)
     monkeypatch.delenv("INDUSRADAR_JEV_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "indusradar.jev.adapter.read_jev_env",
+        lambda *_a, **_k: {
+            ENV_JEV_API_KEY: "",
+            ENV_JEV_BASE_URL: "https://api.jev.ai",
+            ENV_JEV_MODEL: "",
+        },
+    )
     settings = Settings(
+        _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="",
     )
