@@ -501,11 +501,7 @@ def _display_sections(
             "美债2Y": _fmt_yield(macro["美债2Y"]),
             "美债10Y": _fmt_yield(macro["美债10Y"]),
             "美元指数": _fmt_dollar(macro["美元指数"]),
-            "收益率曲线图": (
-                "见 Streamlit 日报可视化（真实历史序列）"
-                if macro.get("history_status") == "ok"
-                else DATA_SHORT
-            ),
+            "美债2Y_10Y历史": _fmt_yield_history(macro),
         },
         "A股与海外半导体市场": _fmt_semi(semi),
         "自建产业指数": {
@@ -567,6 +563,36 @@ def _fmt_dollar(pack: dict[str, Any]) -> str:
         f"value={pack['value']} | 日变动={day_s} | 口径={pack['口径']} | "
         f"asof={pack['asof']} | {pack['provider']}"
     )
+
+
+def _fmt_yield_history(macro: dict[str, Any]) -> str:
+    """Compact in-report history (MD/DOCX §2) — no pointer to an external panel."""
+    if macro.get("history_status") != "ok":
+        return DATA_SHORT
+    history = macro.get("yield_history") or []
+    if not history:
+        return DATA_SHORT
+    by_date: dict[str, dict[str, float]] = {}
+    for row in history:
+        d = row.get("observation_date")
+        if not d:
+            continue
+        slot = by_date.setdefault(d, {})
+        if row.get("series") == "dgs2":
+            slot["2Y"] = float(row["value"])
+        elif row.get("series") == "dgs10":
+            slot["10Y"] = float(row["value"])
+    dates = sorted(by_date)[-10:]
+    if not dates:
+        return DATA_SHORT
+    parts = []
+    for d in dates:
+        y2 = by_date[d].get("2Y")
+        y10 = by_date[d].get("10Y")
+        y2_s = f"{y2:.2f}" if y2 is not None else DATA_SHORT
+        y10_s = f"{y10:.2f}" if y10 is not None else DATA_SHORT
+        parts.append(f"{d}: 2Y={y2_s} / 10Y={y10_s}")
+    return "真实历史（近点）｜ " + "； ".join(parts)
 
 
 def _fmt_semi(semi: dict[str, Any]) -> dict[str, str]:

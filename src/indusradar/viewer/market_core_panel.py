@@ -1,4 +1,4 @@
-"""Streamlit panel for daily market-core six-region visualization."""
+"""Daily report §2 market-core rendering (in-body, not a detached panel)."""
 
 from __future__ import annotations
 
@@ -18,17 +18,17 @@ _NEUTRAL = "#546e7a"
 _LEVEL_COLOR = {"强": _UP, "中": "#f9a825", "弱": _DOWN}
 
 
-def render_market_core_panel(
+def render_section2_market_core(
     session: Any,
     trade_date: date,
     *,
     settings: Settings,
     viz: dict[str, Any] | None = None,
 ) -> None:
-    """Render six market-core regions for a daily report trade date."""
+    """Render daily §2 (市场核心数据) as part of the report body."""
     payload = viz or build_market_core_viz(session, trade_date, settings=settings)
     regions = payload.get("regions") or {}
-    st.subheader("市场核心数据可视化")
+    st.markdown("## 2. 市场核心数据（必填）")
     st.caption(
         f"交易日 {payload.get('trade_date', trade_date.isoformat())} · "
         "仅展示已采集/确定性计算数据；缺失显示为数据不足"
@@ -47,6 +47,10 @@ def render_market_core_panel(
     _region_north(regions.get("北向资金") or {})
 
 
+# Back-compat alias (prefer render_section2_market_core).
+render_market_core_panel = render_section2_market_core
+
+
 def _metric_pct(label: str, pct: float | None, *, suffix: str = "") -> None:
     if pct is None:
         st.metric(label, DATA_SHORT)
@@ -63,7 +67,7 @@ def _pct_html(pct: float | None) -> str:
 
 
 def _region_global(block: dict[str, Any]) -> None:
-    st.markdown("#### 1. 全球市场与核心标的")
+    st.markdown("### 全球市场与核心标的")
     c1, c2 = st.columns(2)
     nasdaq = block.get("纳指") or {}
     nvda = block.get("英伟达") or {}
@@ -92,7 +96,7 @@ def _region_global(block: dict[str, Any]) -> None:
 
 
 def _region_sentiment(block: dict[str, Any]) -> None:
-    st.markdown("#### 2. AI 算力板块情绪")
+    st.markdown("### AI 算力板块情绪")
     label = block.get("label") or "AI算力代表股样本情绪"
     st.caption(label)
     data_status = block.get("data_status")
@@ -126,7 +130,7 @@ def _region_sentiment(block: dict[str, Any]) -> None:
 
 
 def _region_macro(block: dict[str, Any]) -> None:
-    st.markdown("#### 3. 宏观指标")
+    st.markdown("### 宏观指标")
     y2 = block.get("美债2Y") or {}
     y10 = block.get("美债10Y") or {}
     dollar = block.get("美元指数") or {}
@@ -180,7 +184,7 @@ def _macro_card(pack: dict[str, Any], title: str) -> None:
 
 
 def _region_semi(block: dict[str, Any]) -> None:
-    st.markdown("#### 4. A 股与海外半导体市场")
+    st.markdown("### A 股与海外半导体市场")
     st.caption(block.get("note") or "")
     bars = block.get("bars") or []
     rows = [b for b in bars if b.get("pct_change") is not None]
@@ -234,7 +238,7 @@ def _region_semi(block: dict[str, Any]) -> None:
 
 
 def _region_indices(block: dict[str, Any]) -> None:
-    st.markdown("#### 5. 自建产业指数")
+    st.markdown("### 自建产业指数")
     c1, c2 = st.columns(2)
     with c1:
         _index_card(block.get("光模块指数") or {})
@@ -296,7 +300,7 @@ def _index_card(idx: dict[str, Any]) -> None:
 
 
 def _region_north(block: dict[str, Any]) -> None:
-    st.markdown("#### 6. 北向资金")
+    st.markdown("### 北向资金")
     if block.get("data_status") == "missing" or block.get("status") == DATA_SHORT:
         st.info(DATA_SHORT)
         return

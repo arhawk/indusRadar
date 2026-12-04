@@ -1,4 +1,4 @@
-"""Minimal local viewer — report MD/PDF download + daily market-core viz."""
+"""Minimal local viewer — report MD/PDF download; daily §2 market-core inline."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ if _missing:
 from indusradar.db.session import get_session, init_db
 from indusradar.reports.pdf import PdfError, discover_reports, ensure_pdf
 from indusradar.settings import REPO_ROOT, get_settings
-from indusradar.viewer.market_core_panel import render_market_core_panel
+from indusradar.viewer.market_core_panel import render_section2_market_core
 
 st.set_page_config(page_title=BRAND, layout="wide")
 st.title(BRAND)
@@ -66,6 +66,29 @@ if runs:
             hide_index=True,
         )
 
+_SECTION2 = re.compile(r"^##\s*2\.\s*市场核心数据.*$", re.M)
+_NEXT_SECTION = re.compile(r"^##\s+(?!2\.\s*市场核心数据).+$", re.M)
+
+
+def _split_daily_around_section2(md_text: str) -> tuple[str, str, str]:
+    """Return (before_§2, §2_heading_line, after_§2) for in-report folding."""
+    m2 = _SECTION2.search(md_text)
+    if not m2:
+        return md_text, "", ""
+    before = md_text[: m2.start()].rstrip()
+    rest = md_text[m2.start() :]
+    # Find next ## after §2 heading
+    after_heading = rest.split("\n", 1)
+    heading = after_heading[0]
+    body_and_rest = after_heading[1] if len(after_heading) > 1 else ""
+    m_next = _NEXT_SECTION.search(body_and_rest)
+    if m_next:
+        after = body_and_rest[m_next.start() :].lstrip()
+    else:
+        after = ""
+    return before, heading, after
+
+
 if not reports:
     st.warning(
         "No reports in output/daily or output/weekly. "
@@ -87,10 +110,18 @@ else:
         f"`{art.stem}` · files: {', '.join(available) or 'none'} · `{art.directory}`"
     )
 
-    # Daily-only market-core visualization (weekly unchanged).
+    md_text = ""
+    if art.md and art.md.exists():
+        md_text = art.md.read_text(encoding="utf-8")
+
     daily_match = re.fullmatch(r"daily-(\d{4}-\d{2}-\d{2})", art.stem)
-    if daily_match:
+    if daily_match and md_text:
         trade_date = date.fromisoformat(daily_match.group(1))
+        before, _heading, after = _split_daily_around_section2(md_text)
+
+        # One daily narrative: header → §2 visual market core → remaining chapters.
+        if before:
+            st.markdown(before)
         viz = None
         viz_path = art.directory / f"{art.stem}.market_core.json"
         if viz_path.exists():
@@ -99,27 +130,26 @@ else:
             except json.JSONDecodeError:
                 viz = None
         with get_session(settings) as session:
-            # Prefer live DB rebuild so yield history charts stay complete;
-            # fall back to sidecar regions-only payload if DB empty.
             try:
-                render_market_core_panel(
+                render_section2_market_core(
                     session, trade_date, settings=settings, viz=None
                 )
             except Exception as exc:  # noqa: BLE001
                 if viz:
-                    st.warning(f"Live viz rebuild failed ({exc}); using sidecar.")
-                    render_market_core_panel(
+                    st.warning(f"§2 live rebuild failed ({exc}); using sidecar.")
+                    render_section2_market_core(
                         session, trade_date, settings=settings, viz=viz
                     )
                 else:
-                    st.error(f"Market-core viz unavailable: {exc}")
-        st.divider()
-
-    md_text = ""
-    if art.md and art.md.exists():
-        md_text = art.md.read_text(encoding="utf-8")
-        with st.expander("完整日报 Markdown", expanded=True):
-            st.markdown(md_text)
+                    st.markdown("## 2. 市场核心数据（必填）")
+                    st.error(f"市场核心数据不可用: {exc}")
+        if after:
+            st.markdown(after)
+        with st.expander("Raw Markdown source", expanded=False):
+            st.code(md_text, language="markdown")
+    elif md_text:
+        # Weekly or daily without §2 marker — plain MD preview (weekly untouched).
+        st.markdown(md_text)
         with st.expander("Raw Markdown source", expanded=False):
             st.code(md_text, language="markdown")
     elif runs:

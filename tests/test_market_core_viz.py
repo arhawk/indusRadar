@@ -1,10 +1,25 @@
 """Smoke tests for daily market-core viz display helpers."""
 
 from indusradar.reports.market_core_viz import DATA_SHORT, collect_missing_from_viz
+from indusradar.viewer import app as viewer_app
 
 
 def test_data_short_constant():
     assert DATA_SHORT == "数据不足"
+
+
+def test_daily_md_splits_around_section2():
+    md = (
+        "# title\n\n## 摘要\nok\n\n"
+        "## 1. 当日核心结论（1句话量化）\n- a\n\n"
+        "## 2. 市场核心数据（必填）\n- **纳指**：x\n\n"
+        "## 3. 产业当日真实数据（硬核落地）\n- b\n"
+    )
+    before, heading, after = viewer_app._split_daily_around_section2(md)
+    assert "1. 当日核心结论" in before
+    assert heading.startswith("## 2. 市场核心数据")
+    assert after.startswith("## 3. 产业当日真实数据")
+    assert "纳指" not in after
 
 
 def test_collect_missing_from_empty_viz():
