@@ -1,4 +1,4 @@
-"""Build daily report aligned to Zhao Leo Word template outline slots."""
+"""Build daily report aligned to Zhao Leo Word template outline slots (Phase 5 §1–§6)."""
 
 from __future__ import annotations
 
@@ -18,22 +18,32 @@ from indusradar.db.models import (
     SourceHealthRow,
 )
 from indusradar.llm.deepseek import DeepSeekClient
-from indusradar.quality import allow_as_fact
-from indusradar.reports.event_window import classify_period_new, events_in_window
+from indusradar.reports.daily_slots import (
+    catalysts_from_events,
+    core_from_gpt,
+    industry_section,
+    portfolio_section,
+    risk_section,
+)
+from indusradar.reports.event_window import (
+    classify_period_new,
+    event_rows_in_window,
+    events_in_window,
+)
 from indusradar.reports.market_core_viz import (
     DATA_SHORT,
     build_market_core_viz,
     collect_missing_from_viz,
     outline_market_core_from_viz,
 )
+from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
-from indusradar.settings import REPO_ROOT, Settings, get_settings
+from indusradar.settings import Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v4"
-MISSING = "暂无可靠公开数据"
-NO_NEW = "本期未发现新增可靠公开信息"
+PROMPT_VERSION = "daily_outline_v5"
+MISSING = MISSING_SOFT  # backward-compatible alias for soft slots
 
-# Word-template chapter order (日报部分)
+# Word-template chapter order (日报部分) — master §17 maps to these keys
 OUTLINE_ORDER = [
     "1_当日核心结论",
     "2_市场核心数据",
@@ -53,6 +63,7 @@ def build_daily_report(
     settings: Settings | None = None,
     use_llm: bool = True,
 ) -> DailyReport:
+    """Build (or regenerate) a daily report for ``trade_date`` from stored data."""
     settings = settings or get_settings()
     outline, missing, evidence_index, events = build_outline(session, trade_date, settings)
 
@@ -62,7 +73,7 @@ def build_daily_report(
         try:
             soft = _llm_soft_fields(outline, events, settings)
             model_name = settings.llm_model
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 — soft-fail LLM
             missing.append(f"LLM soft fields failed: {exc}"[:200])
             soft = _soft_fallback(outline)
     else:
@@ -70,21 +81,34 @@ def build_daily_report(
         if use_llm and not settings.llm_configured:
             missing.append("LLM key missing — soft fields heuristic")
 
-    # Merge soft into outline without overwriting numeric slots
+    # Merge soft into outline without overwriting numeric / GPT-enriched / hard slots
     core = outline["1_当日核心结论"]
     if isinstance(soft.get("core"), dict):
         for k, v in soft["core"].items():
-            if k in core and (core[k] in (None, "", MISSING) or k in {
-                "盘面情绪", "核心驱动", "当日最大超预期点", "当日最大利空点"
-            }):
-                if k == "盘面情绪" or core.get(k) in (None, "", MISSING):
-                    core[k] = v
-    if soft.get("catalysts"):
+            if k not in core:
+                continue
+            cur = core.get(k)
+            gpt_locked = "GPT deep" in str(cur or "") or "来自 GPT" in str(cur or "")
+            if gpt_locked:
+                continue
+            if k == "盘面情绪" or cur in (None, "", MISSING, NOT_AVAILABLE_ZH):
+                core[k] = v
+    cats = outline.get("6_明日重点催化与观察清单")
+    if soft.get("catalysts") and cats in ([MISSING], None, []):
         outline["6_明日重点催化与观察清单"] = soft["catalysts"]
     if soft.get("geo_notes"):
-        outline["5_地缘风险当日观察"]["说明"] = soft["geo_notes"]
-    if soft.get("primary_signals"):
-        outline["4_一级组合标的当日跟踪"].update(soft["primary_signals"])
+        risk = outline["5_地缘风险当日观察"]
+        if isinstance(risk, dict) and not risk.get("说明"):
+            risk["说明"] = soft["geo_notes"]
+    if soft.get("primary_signals") and isinstance(soft["primary_signals"], dict):
+        for k, v in soft["primary_signals"].items():
+            slot = outline["4_一级组合标的当日跟踪"].get(k)
+            empty = slot in (None, "", MISSING, NOT_AVAILABLE_ZH) or slot in (
+                [MISSING],
+                [NO_NEW],
+            )
+            if empty:
+                outline["4_一级组合标的当日跟踪"][k] = v
 
     summary = soft.get("summary") or _default_summary(outline, trade_date)
     sections = {k: outline[k] for k in OUTLINE_ORDER if k in outline}
@@ -144,7 +168,6 @@ def build_outline(
         rows = macro_rows(series_id)
         if not rows:
             return None
-        # Prefer FRED official when available on/near trade_date (yields often lag 1d).
         fred = [r for r in rows if r.provider == "fred_csv"]
         if fred and (trade_date - fred[0].observation_date).days <= 3:
             return fred[0]
@@ -161,80 +184,76 @@ def build_outline(
     dgs10 = macro("DGS10")
     dollar = macro("DTWEXBGS")
 
-    # Event window: trade_date ± lookback using event_date (else created_at). Not "last N rows".
     window_start = trade_date - timedelta(days=3)
+    event_rows = event_rows_in_window(session, window_start, trade_date, limit=40)
     events = events_in_window(session, window_start, trade_date, limit=40)
     period_new, ongoing = classify_period_new(events, trade_date)
     evidence_index: list[Evidence] = []
     for e in events:
         evidence_index.extend(e.evidence)
 
-    # Primary pool: entities news_only — surface matching event titles if any
     entity_names = [e.name for e in watchlist.entities if e.enabled]
-    primary_hits: list[str] = []
-    for name in entity_names:
-        hits = [ev for ev in events if name in (ev.title + ev.summary + "".join(ev.entities))]
-        if hits:
-            primary_hits.append(
-                f"{name}: " + "; ".join(f"[{h.evidence_level.value}] {h.title}" for h in hits[:2])
-            )
-        else:
-            primary_hits.append(f"{name}: {MISSING}（tracking_mode=news_only）")
+    investor_notes = [n.get("text") or n.get("id") for n in (watchlist.investor_notes or [])]
 
-    investor_notes = [
-        n.get("text") or n.get("id")
-        for n in (watchlist.investor_notes or [])
-    ]
+    industry = industry_section(session, event_rows)
+    portfolio = portfolio_section(
+        session,
+        event_rows,
+        entity_names=entity_names,
+        period_new=period_new,
+        ongoing=ongoing,
+    )
+    risk = risk_section(session, event_rows)
+    catalysts = catalysts_from_events(event_rows)
+
+    # Count hard NOT_AVAILABLE for missing_fields transparency
+    for segment, slots in industry.items():
+        if segment.startswith("_"):
+            continue
+        if not isinstance(slots, dict):
+            continue
+        for fname, fval in slots.items():
+            if isinstance(fval, dict) and fval.get("status") == "NOT_AVAILABLE":
+                missing.append(f"industry:{segment}:{fname}")
+
+    core_seed = {
+        "盘面情绪": MISSING,
+        "核心驱动": MISSING,
+        "当日最大超预期点": MISSING,
+        "当日最大利空点": MISSING,
+        "交易日": trade_date.isoformat(),
+    }
+    gpt_core = core_from_gpt(session, event_rows)
+    for k, v in gpt_core.items():
+        if k in core_seed:
+            core_seed[k] = v
 
     outline: dict[str, Any] = {
-        "1_当日核心结论": {
-            "盘面情绪": MISSING,  # filled by LLM/heuristic soft
-            "核心驱动": MISSING,
-            "当日最大超预期点": MISSING,
-            "当日最大利空点": MISSING,
-            "交易日": trade_date.isoformat(),
-        },
+        "1_当日核心结论": core_seed,
         "2_市场核心数据": outline_market_core_from_viz(market_viz),
-        "3_产业当日真实数据": _industry_from_events(events),
-        "4_一级组合标的当日跟踪": {
-            "观察池": entity_names,
-            "今日新增正面信号": MISSING,
-            "今日新增负面信号": MISSING,
-            "估值/订单/客户/产能最新变化": MISSING,
-            "当日配置判断": "仅待人工审核观察，不自动给出买卖指令",
-            "分标的线索": primary_hits,
-            "本期新增事件": [
-                f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in period_new[:12]
-            ]
-            or [NO_NEW],
-            "持续跟踪（窗口内非当日）": [
-                f"[{e.evidence_level.value}] {e.title} ({e.event_id})" for e in ongoing[:8]
-            ]
-            or [NO_NEW],
-        },
-        "5_地缘风险当日观察": {
-            "海外切割风险": MISSING + "（无0–10模型，不做伪精确打分）",
-            "美联储流动性风险": MISSING + "（无0–10模型，不做伪精确打分）",
-            "海外砍单风险": MISSING + "（无0–10模型，不做伪精确打分）",
-            "国内对冲政策力度": MISSING + "（无0–10模型，不做伪精确打分）",
-            "说明": "",
-        },
-        "6_明日重点催化与观察清单": [MISSING],
+        "3_产业当日真实数据": industry,
+        "4_一级组合标的当日跟踪": portfolio,
+        "5_地缘风险当日观察": risk,
+        "6_明日重点催化与观察清单": catalysts,
         "7_数据质量与来源": {
-            "missing_fields": missing,
+            "missing_fields": list(missing),
             "events_in_window": len(events),
             "period_new_events": len(period_new),
+            "event_library_rows": len(event_rows),
             "market_as_of": market_as_of_map(session, trade_date),
             "price_basis": "CN share_unadj; US yfinance auto_adjust=False (unadjusted)",
-            "macro_providers": list({
-                *([dgs2.provider] if dgs2 else []),
-                *([dgs10.provider] if dgs10 else []),
-                *([dollar.provider] if dollar else []),
-            }),
+            "macro_providers": list(
+                {
+                    *([dgs2.provider] if dgs2 else []),
+                    *([dgs10.provider] if dgs10 else []),
+                    *([dollar.provider] if dollar else []),
+                }
+            ),
             "source_health": _source_health_lines(session),
             "note": (
                 "数字仅来自采集/确定性计算；"
-                f"无公开可靠源→{MISSING}；窗口内无新增披露→{NO_NEW}。"
+                f"产业硬核缺失→{NOT_AVAILABLE_ZH}；窗口内无新增披露→{NO_NEW}。"
+                "Jev/GPT 不修改行情原始数据。"
             ),
         },
         "固定备注池": {
@@ -244,7 +263,6 @@ def build_outline(
         },
     }
 
-    # Seed core sentiment heuristically from AI board level
     sent = market_viz["regions"]["AI算力板块情绪"]
     if sent.get("status") == "ok":
         level = sent.get("level")
@@ -255,7 +273,6 @@ def build_outline(
         else:
             outline["1_当日核心结论"]["盘面情绪"] = "中性（启发式，待审核）"
 
-    # Keep structured viz payload for viewer / JSON sidecar (not rendered as MD bullets).
     outline["_market_core_viz"] = {
         "trade_date": market_viz["trade_date"],
         "regions": market_viz["regions"],
@@ -282,72 +299,6 @@ def _source_health_lines(session: Session) -> list[str]:
     return lines
 
 
-def _industry_from_events(events: list[Event]) -> dict[str, Any]:
-    """Fill template industry slots from structured events; never invent hard numbers."""
-
-    def pick(
-        topic_ids: set[str],
-        keywords: tuple[str, ...],
-        *,
-        require_keyword: bool = True,
-        limit: int = 3,
-    ) -> str:
-        hits: list[str] = []
-        for e in events:
-            blob = (e.title + " " + e.summary).lower()
-            topic_hit = bool(topic_ids.intersection(set(e.topics)))
-            kw_hit = any(k.lower() in blob for k in keywords)
-            if require_keyword and not kw_hit:
-                continue
-            if not topic_hit and not kw_hit:
-                continue
-            flag = "可作事实候选" if allow_as_fact(e) else "传闻/待核实"
-            hits.append(f"[{e.evidence_level.value}/{flag}] {e.title} ({e.event_id})")
-            if len(hits) >= limit:
-                break
-        return "；".join(hits) if hits else MISSING
-
-    return {
-        "光模块": {
-            "800G最新报价变动": MISSING,
-            "1.6T订单传闻/实锤": pick({"optical"}, ("1.6t", "800g", "光模块", "光芯片", "cpo")),
-            "海外大厂资本开支传闻": pick(
-                {"ai_compute"}, ("资本开支", "capex", "资本支出", "云厂商开支")
-            ),
-            "砍单/延期传闻（有/无）": pick(
-                {"optical", "ai_compute"}, ("砍单", "延期交付", "取消订单", "order cut")
-            ),
-        },
-        "HBM/存储": {
-            "HBM3E现货价格波动": MISSING,
-            "封测稼动率传闻": pick(
-                {"hbm_packaging"}, ("封测", "稼动率", "cowos", "hbm", "先进封装")
-            ),
-            "国内新产能进度": pick(
-                {"hbm_packaging"}, ("hbm产能", "扩产", "新产能", "量产进度")
-            ),
-        },
-        "半导体设备/材料": {
-            "出口管制最新动态": pick(
-                {"equipment"},
-                ("出口管制", "实体清单", "bis", "export control", "制裁半导体"),
-            ),
-            "国产设备招标落地金额": MISSING,
-            "新凯来/同类设备行业消息": pick(
-                {"equipment"}, ("新凯来", "半导体设备", "刻蚀设备", "薄膜沉积")
-            ),
-        },
-        "AI SSD/推理算力": {
-            "寅谱/瞬元最新参数对标动态": pick(
-                {"ai_storage"}, ("寅谱", "瞬元", "ai ssd", "推理算力")
-            ),
-            "主控（英韧/忆芯/群联）最新迭代": pick(
-                {"ai_storage"}, ("英韧", "忆芯", "群联", "主控芯片")
-            ),
-        },
-    }
-
-
 def _default_summary(outline: dict[str, Any], trade_date: date) -> str:
     mkt = outline["2_市场核心数据"]
     global_core = mkt.get("全球市场与核心标的") or {}
@@ -360,16 +311,18 @@ def _default_summary(outline: dict[str, Any], trade_date: date) -> str:
 
 def _soft_fallback(outline: dict[str, Any]) -> dict[str, Any]:
     return {
-        "summary": _default_summary(outline, date.fromisoformat(outline["1_当日核心结论"]["交易日"])),
+        "summary": _default_summary(
+            outline, date.fromisoformat(outline["1_当日核心结论"]["交易日"])
+        ),
         "core": {
             "核心驱动": "流动性/地缘/订单/政策/财报 — 待人工根据证据选择；无充分证据不判定。",
             "当日最大超预期点": MISSING,
             "当日最大利空点": MISSING,
         },
         "catalysts": [
-            "核对已披露日程与监管文件（无公开日程则本项为暂无可靠公开数据）",
+            "核对已披露日程与监管文件（无公开日程则本项为 NOT_AVAILABLE）",
             "观察美股算力相关标的是否延续当日涨跌方向（价格观察，非投资建议）",
-            "补齐产业硬核字段的公开来源（若仍无则保持暂无可靠公开数据）",
+            "补齐产业硬核字段的公开来源（若仍无则保持 NOT_AVAILABLE）",
         ],
         "geo_notes": "无统一量化模型；下列仅为待核实线索，不输出0–10伪精确分数。",
         "primary_signals": {},
@@ -389,13 +342,12 @@ def _llm_soft_fields(
                 "title": e.title,
                 "summary": e.summary,
                 "evidence_level": e.evidence_level.value,
-                "is_fact_eligible": allow_as_fact(e),
             }
             for e in events[:20]
         ],
         "rules": [
             "不得编造或改写任何价格/涨跌幅/宏观数值",
-            "产业硬核无证据则写暂无可靠公开数据",
+            "产业硬核无证据则写 NOT_AVAILABLE / 数据不足",
             "不做买卖指令；配置判断仅待审核观察",
             "地缘不输出0-10分数",
         ],
@@ -412,20 +364,3 @@ def _llm_soft_fields(
         system_prompt="你是 indusRadar 日报编辑。数字已给定，只写可审核的定性文字。",
         user_prompt=user,
     ).parsed
-
-
-def _row_to_event(r: EventRow) -> Event:
-    evidence = [Evidence.model_validate(e) for e in json.loads(r.evidence_json or "[]")]
-    return Event(
-        event_id=r.event_id,
-        title=r.title,
-        summary=r.summary,
-        event_date=r.event_date,
-        topics=json.loads(r.topics_json or "[]"),
-        entities=json.loads(r.entities_json or "[]"),
-        direction=r.direction,
-        impact_horizon=r.impact_horizon,
-        evidence_level=EvidenceLevel(r.evidence_level),
-        evidence=evidence,
-        open_questions=json.loads(r.open_questions_json or "[]"),
-    )

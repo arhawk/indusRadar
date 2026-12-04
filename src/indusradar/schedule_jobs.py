@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from pathlib import Path
 
 from indusradar.collectors.pipeline import run_collect
 from indusradar.db.session import get_session, init_db
-from indusradar.events import extract_events_for_date
+from indusradar.event_library import build_events_from_documents
 from indusradar.metrics import compute_daily_metrics
 from indusradar.reports.daily import build_daily_report
 from indusradar.reports.render import write_daily_artifacts, write_weekly_artifacts
@@ -28,34 +27,71 @@ def run_daily_pipeline(
     settings: Settings | None = None,
     lookback_days: int = 7,
     use_llm: bool = True,
+    collect: bool = True,
+    rebuild_events: bool = True,
 ) -> dict:
+    """Collect → metrics → event library → daily report.
+
+    Soft-fails without Jev/LLM keys. Pass ``collect=False`` to regenerate a
+    historical date from stored observations/documents.
+    """
     settings = settings or get_settings()
     day = last_weekday(trade_date)
     start = day - timedelta(days=lookback_days)
-    collect = run_collect(start, day, settings=settings)
+    collect_report = None
+    if collect:
+        collect_report = run_collect(start, day, settings=settings)
     init_db(settings)
     with get_session(settings) as session:
         n_metrics = compute_daily_metrics(session, day)
-        events = []
+
+        event_build = None
         event_error = None
-        if use_llm and settings.llm_configured:
+        if rebuild_events:
             try:
-                events = extract_events_for_date(session, day, settings=settings)
-            except Exception as exc:  # noqa: BLE001
+                event_build = build_events_from_documents(
+                    session,
+                    day,
+                    settings=settings,
+                    lookback_days=min(lookback_days, 7),
+                    run_gpt=use_llm,
+                )
+            except Exception as exc:  # noqa: BLE001 — never block daily on events
                 event_error = str(exc)[:300]
+
         report = build_daily_report(session, day, settings=settings, use_llm=use_llm)
         out_dir = REPO_ROOT / "output" / "daily"
         md, docx = write_daily_artifacts(report, out_dir)
-    return {
+
+    result: dict = {
         "trade_date": day.isoformat(),
-        "collect": [{"name": r.name, "ok": r.ok, "count": r.count, "error": r.error} for r in collect.results],
         "metrics_written": n_metrics,
-        "events": len(events),
-        "event_error": event_error,
         "report_id": report.report_id,
         "markdown": str(md),
         "docx": str(docx),
+        "event_error": event_error,
+        "collected": collect,
     }
+    if collect_report is not None:
+        result["collect"] = [
+            {"name": r.name, "ok": r.ok, "count": r.count, "error": r.error}
+            for r in collect_report.results
+        ]
+    if event_build is not None:
+        result["events"] = {
+            "clusters": event_build.clusters,
+            "created": event_build.events_created,
+            "updated": event_build.events_updated,
+            "evidence_links": event_build.evidence_links,
+            "gpt_ok": event_build.gpt_ok,
+            "gpt_skipped": event_build.gpt_skipped,
+            "gpt_not_configured": event_build.gpt_not_configured,
+            "jev_not_configured": event_build.jev_not_configured,
+            "event_ids": event_build.event_ids[:20],
+        }
+    else:
+        result["events"] = 0
+    return result
 
 
 def run_weekly_pipeline(
