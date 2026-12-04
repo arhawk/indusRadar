@@ -13,9 +13,9 @@ ENV_JEV_API_KEY = "JEV_API_KEY"
 ENV_JEV_BASE_URL = "JEV_BASE_URL"
 ENV_JEV_MODEL = "JEV_MODEL"
 
-# Base URL: confirm against the real TypeSafe/Jev install.
-DEFAULT_JEV_BASE_URL = "https://api.jev.ai"  # placeholder — confirm with real install
-# TypeSafe/Jev docs: alias `jev-latest`; pin `jev-1.14.0` / `jev-1.13.0` for production.
+# TypeSafe System One HTTP base (adapter appends /v1/systemone).
+DEFAULT_JEV_BASE_URL = "https://api.typesafe.ai"
+# Alias `jev-latest`; pin `jev-1.14.0` / `jev-1.13.0` for production.
 DEFAULT_JEV_MODEL = "jev-latest"
 
 

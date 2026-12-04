@@ -1,6 +1,8 @@
 from indusradar.db.models import (
     DailyMetricRow,
+    EventEvidenceRow,
     EventRow,
+    GptAnalysisRow,
     MacroObservationRow,
     MarketObservationRow,
     RawDocumentRow,
@@ -11,7 +13,9 @@ from indusradar.db.session import get_engine, get_session, init_db
 
 __all__ = [
     "DailyMetricRow",
+    "EventEvidenceRow",
     "EventRow",
+    "GptAnalysisRow",
     "MacroObservationRow",
     "MarketObservationRow",
     "RawDocumentRow",

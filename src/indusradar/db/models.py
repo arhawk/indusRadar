@@ -67,6 +67,8 @@ class MacroObservationRow(Base):
 
 
 class EventRow(Base):
+    """Event library row (architecture master §10.4)."""
+
     __tablename__ = "events"
     __table_args__ = (UniqueConstraint("event_id", name="uq_event_id"),)
 
@@ -86,6 +88,20 @@ class EventRow(Base):
     prompt_version: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     quality_flags_json: Mapped[str] = mapped_column(Text, default="[]")
+    # Phase 4 event-library fields (master §10.4)
+    event_type: Mapped[str | None] = mapped_column(String(64))
+    primary_topic: Mapped[str | None] = mapped_column(String(64))
+    event_status: Mapped[str | None] = mapped_column(String(32))
+    evidence_grade: Mapped[str | None] = mapped_column(String(8))
+    evidence_completeness: Mapped[str | None] = mapped_column(String(8))
+    impact_level: Mapped[str | None] = mapped_column(String(8))
+    impact_direction: Mapped[str | None] = mapped_column(String(32))
+    importance_score: Mapped[float | None] = mapped_column(Float)
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cluster_key: Mapped[str | None] = mapped_column(String(128))
+    jev_summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    gpt_upgraded: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class DailyMetricRow(Base):
@@ -253,3 +269,42 @@ class JevReviewQueueRow(Base):
     # pending | reviewed | dismissed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EventEvidenceRow(Base):
+    """Event ↔ document evidence links (architecture master §10.5)."""
+
+    __tablename__ = "event_evidence"
+    __table_args__ = (
+        UniqueConstraint("event_id", "document_id", "evidence_role", name="uq_event_evidence"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    document_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # stores RawDocumentRow.content_hash (stable doc id)
+    evidence_role: Mapped[str] = mapped_column(String(32), default="supporting")
+    # primary | supporting | reprint | conflicting
+    evidence_grade: Mapped[str | None] = mapped_column(String(8))
+    evidence_excerpt: Mapped[str | None] = mapped_column(Text)
+    source_relationship: Mapped[str | None] = mapped_column(String(32))
+    # original | reprint | same_body | related
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class GptAnalysisRow(Base):
+    """GPT deep-analysis records (architecture master §10.7). Never mutates market raw data."""
+
+    __tablename__ = "gpt_analyses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    analysis_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    # deep_research | chain_impact | expectation_gap | risk_explain
+    prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_name: Mapped[str | None] = mapped_column(String(128))
+    analysis_json: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_refs: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="ok")
+    # ok | skipped | not_configured | error

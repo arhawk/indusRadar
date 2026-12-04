@@ -75,18 +75,41 @@ def test_adapter_raise_if_missing(tmp_path, monkeypatch):
         pass
 
 
-def test_adapter_stub_when_key_set(tmp_path):
+def test_adapter_http_soft_fails_on_transport_error(tmp_path, monkeypatch):
+    """Key present → real System One HTTP; transport errors soft-fail (no pipeline crash)."""
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="test-key-not-real",
-        jev_base_url="https://example.invalid/jev",
-        jev_model="stub-model",
+        jev_base_url="https://api.typesafe.ai",
+        jev_model="jev-latest",
     )
     adapter = JevAdapter(settings)
     assert adapter.configured
+    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
+
+    def _boom(**_kwargs):
+        raise RuntimeError("simulated transport failure")
+
+    monkeypatch.setattr(adapter, "_post_systemone", _boom)
     result = adapter.noul(task_id="J09", input_id="e1", text="order evidence?")
     assert result.validation_status == "error"
-    assert "not wired yet" in (result.error or "")
+    assert result.result is None
+    assert "systemone" in (result.error or "").lower() or "failed" in (result.error or "").lower()
+
+
+def test_systemone_url_resolution():
+    settings = Settings(
+        _env_file=None,
+        jev_api_key="x",
+        jev_base_url="https://api.typesafe.ai",
+        jev_model="jev-latest",
+    )
+    adapter = JevAdapter(settings)
+    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
+    adapter.base_url = "https://api.typesafe.ai/v1"
+    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
+    adapter.base_url = "https://api.typesafe.ai/v1/systemone"
+    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
 
 
 def test_upsert_env_keys_preserves_other_lines(tmp_path, monkeypatch):

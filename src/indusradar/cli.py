@@ -131,7 +131,7 @@ def backfill(
 def extract_events_cmd(
     trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
 ) -> None:
-    """DeepSeek structured event extraction from stored news."""
+    """Legacy DeepSeek structured event extraction from stored news."""
     settings = get_settings()
     if not settings.llm_configured:
         console.print("[red]INDUSRADAR_LLM_API_KEY not set[/red]")
@@ -143,6 +143,47 @@ def extract_events_cmd(
     console.print(f"[green]{BRAND}[/green] events extracted: {len(events)}")
     for e in events[:10]:
         console.print(f"  - [{e.evidence_level.value}] {e.event_id}: {e.title}")
+
+
+@app.command("build-events")
+def build_events_cmd(
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
+    lookback: int = typer.Option(3, help="Lookback days for raw_documents"),
+    max_docs: int = typer.Option(80, help="Max documents to consider"),
+    no_gpt: bool = typer.Option(False, "--no-gpt", help="Skip GPT deep-analysis gate"),
+) -> None:
+    """Phase 4: cluster docs → events + evidence; selective GPT (soft-fail without keys)."""
+    from indusradar.event_library import build_events_from_documents
+
+    settings = get_settings()
+    day = _parse_day(trade_date)
+    init_db(settings)
+    with get_session(settings) as session:
+        result = build_events_from_documents(
+            session,
+            day,
+            settings=settings,
+            lookback_days=lookback,
+            max_docs=max_docs,
+            run_gpt=not no_gpt,
+        )
+    console.print(
+        f"[green]{BRAND}[/green] build-events {day}: "
+        f"clusters={result.clusters} created={result.events_created} "
+        f"updated={result.events_updated} evidence+={result.evidence_links}"
+    )
+    console.print(
+        f"  gpt: ok={result.gpt_ok} skipped={result.gpt_skipped} "
+        f"not_configured={result.gpt_not_configured} error={result.gpt_error}"
+    )
+    if result.jev_not_configured:
+        console.print("[yellow]JEV_API_KEY not set — events stored with UNKNOWN/null Jev fields[/yellow]")
+    if not settings.llm_configured and not no_gpt:
+        console.print(
+            "[yellow]INDUSRADAR_LLM_API_KEY not set — GPT upgrades soft-skipped[/yellow]"
+        )
+    for eid in result.event_ids[:10]:
+        console.print(f"  - {eid}")
 
 
 @app.command("generate-daily")
