@@ -227,7 +227,7 @@ def generate_weekly(
     week: str = typer.Option(None, "--week", help="YYYY-Www"),
     no_llm: bool = typer.Option(False, "--no-llm"),
 ) -> None:
-    """Generate weekly Markdown + DOCX under output/weekly/."""
+    """Generate weekly Markdown + DOCX from stored daily/events (no market re-collect)."""
     settings = get_settings()
     wid = week or week_id_for(last_weekday())
     init_db(settings)
@@ -237,6 +237,11 @@ def generate_weekly(
     console.print(f"[green]{BRAND}[/green] weekly {report.report_id}")
     console.print(f"  md:   {md}")
     console.print(f"  docx: {docx}")
+    theses = report.sections.get("研究假设复核") or {}
+    console.print(f"  theses reviewed: {len(theses.get('reviews') or [])}")
+    scenarios = report.sections.get("6_三大情景压力测试") or {}
+    if scenarios.get("disclaimer"):
+        console.print(f"  scenarios: {scenarios['disclaimer']}")
 
 
 @app.command("run-daily")
