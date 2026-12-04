@@ -73,12 +73,12 @@ with st.expander(
         base_url = st.text_input(
             "JEV_BASE_URL",
             value=jev_env.get(ENV_JEV_BASE_URL) or DEFAULT_JEV_BASE_URL,
-            help="OpenCode Zen SystemOne endpoint (…/systemone).",
+            help="OpenCode Console SystemOne: https://opencode.ai/inference/systemone/v1/systemone",
         )
         model = st.text_input(
             "JEV_MODEL",
             value=jev_env.get(ENV_JEV_MODEL) or DEFAULT_JEV_MODEL,
-            help="OpenCode Zen model id, e.g. jev-1.13-free.",
+            help="Console model id, e.g. jev-1.13-free or jev-1.14.",
         )
         submitted = st.form_submit_button("Save to local .env")
         if submitted:

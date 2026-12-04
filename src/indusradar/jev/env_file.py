@@ -15,9 +15,10 @@ ENV_JEV_MODEL = "JEV_MODEL"
 # Optional alias for the same OpenCode console key (primary remains JEV_API_KEY).
 ENV_OPENCODE_API_KEY = "OPENCODE_API_KEY"
 
-# OpenCode Zen SystemOne endpoint (full POST URL). Docs: https://opencode.ai/docs/api#tag-agent
+# OpenCode Console SystemOne endpoint (full POST URL).
+# Docs: https://opencode.ai/docs/console/api/inference
 DEFAULT_JEV_BASE_URL = "https://opencode.ai/inference/systemone/v1/systemone"
-# OpenCode Zen free Jev model id. Alias jev-latest / typesafe-ai/jev → this.
+# Free Jev id (live catalog). Paid examples on the same page include jev-1.14.
 DEFAULT_JEV_MODEL = "jev-1.13-free"
 
 

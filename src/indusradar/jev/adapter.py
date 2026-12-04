@@ -1,9 +1,11 @@
-"""Unified Jev adapter — OpenCode Zen SystemOne (Choice / Score / Noul).
+"""Unified Jev adapter — OpenCode Console SystemOne (Choice / Score / Noul).
 
-POST ``{systemone endpoint}`` with ``{model, state, questions}``.
-Response is a flat ``{model, answers, usage?}`` object (no code/data envelope).
-Auth: Bearer OpenCode console API key via ``JEV_API_KEY`` (soft-fail if missing).
-Docs: https://opencode.ai/docs/api#tag-agent · Zen Jev via ``/systemone``.
+POST ``https://opencode.ai/inference/systemone/v1/systemone`` with
+``{model, state, questions}``. Response is a flat ``{model, answers, usage?}``
+object (no code/data envelope). Auth: Bearer Console API key via ``JEV_API_KEY``
+(paid models require it; free ``jev-*-free`` may call keyless). Soft-fail when a
+paid model has no key.
+Docs: https://opencode.ai/docs/console/api/inference
 """
 
 from __future__ import annotations
@@ -65,14 +67,17 @@ class JevCallResult:
         return self.validation_status == "ok" and self.error is None
 
 
-# Legacy / prior gateway aliases → OpenCode Zen free Jev id.
+# Legacy / prior gateway aliases → OpenCode Console model ids.
 _MODEL_ALIASES = {
     "jev-latest": DEFAULT_JEV_MODEL,
-    "jev-1.14.0": DEFAULT_JEV_MODEL,
+    "jev-1.14.0": "jev-1.14",
     "jev-1.13.0": "jev-1.13",
     "typesafe-ai/jev": DEFAULT_JEV_MODEL,
+    "typesafe/jev-1.14.0": "jev-1.14",
+    "typesafe/jev-1.13.0": "jev-1.13",
     "opencode/jev-1.13-free": DEFAULT_JEV_MODEL,
     "opencode/jev-1.13": "jev-1.13",
+    "opencode/jev-1.14": "jev-1.14",
 }
 
 
