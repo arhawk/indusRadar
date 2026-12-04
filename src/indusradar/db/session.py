@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -15,6 +15,16 @@ from indusradar.settings import Settings, get_settings
 
 _ENGINE: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
+
+# Lightweight additive migrations for existing SQLite files (create_all won't ALTER).
+_DAILY_METRIC_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("previous_close", "FLOAT"),
+    ("return_1d", "FLOAT"),
+    ("source", "VARCHAR(64)"),
+    ("is_partial", "BOOLEAN DEFAULT 0"),
+    ("data_status", "VARCHAR(32) DEFAULT 'available'"),
+    ("fetched_at", "DATETIME"),
+)
 
 
 def _ensure_sqlite_parent(url: str) -> None:
@@ -50,7 +60,24 @@ def get_engine(settings: Settings | None = None, *, url: str | None = None) -> E
 def init_db(settings: Settings | None = None, *, url: str | None = None) -> Engine:
     engine = get_engine(settings, url=url)
     Base.metadata.create_all(engine)
+    _ensure_sqlite_columns(engine)
     return engine
+
+
+def _ensure_sqlite_columns(engine: Engine) -> None:
+    """Add newly introduced columns on existing SQLite DBs without wiping data."""
+    if not str(engine.url).startswith("sqlite"):
+        return
+    with engine.begin() as conn:
+        existing = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(daily_metrics)")).fetchall()
+        }
+        if not existing:
+            return
+        for col, ddl in _DAILY_METRIC_EXTRAS:
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE daily_metrics ADD COLUMN {col} {ddl}"))
 
 
 @contextmanager

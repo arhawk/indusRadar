@@ -67,10 +67,13 @@ sources:
     rate_limit_per_minute: 10
     language: en
     coverage: ["美股日线"]
-    notes: "MVP 原型；延迟数据；非永久商业授权保证；null close 时由 chart/EM 兜底"
+    notes: >-
+      MVP 原型；延迟数据；非永久商业授权保证。
+      null close 时先用 Yahoo 体系备用(yahoo_chart_daily)，再用东财 kline。
+      yfinance 与 yahoo_chart 同属 Yahoo 体系，仅为冗余备用，不作独立交叉验证。
 
   - source_id: yahoo_chart_daily
-    name: Yahoo chart v8 close fallback
+    name: Yahoo chart v8（Yahoo 体系备用）
     source_category: market_data
     source_type: market_api
     publisher: Yahoo Finance (chart API)
@@ -84,8 +87,9 @@ sources:
     enabled: true
     rate_limit_per_minute: 20
     language: en
-    coverage: ["美股/ETF/指数日线 close 兜底", "CN ETF Yahoo proxies"]
+    coverage: ["美股/ETF/指数日线 Yahoo 体系备用", "CN ETF Yahoo proxies"]
     notes: >-
+      Yahoo 体系备用（与 yfinance 同属 Yahoo Finance；冗余兜底，非独立交叉验证）。
       Direct chart JSON (not yfinance SDK). When bar close is null, uses
       meta.regularMarketPrice only if regularMarketTime matches that session day.
       Never invents closes.

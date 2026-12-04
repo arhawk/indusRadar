@@ -10,6 +10,27 @@ market_data_policy:
     US:
       timezone: America/New_York
 
+# Daily §2 market-core derived metrics (Python-only; no third-party sentiment API).
+market_core:
+  ai_sentiment:
+    id: ai_compute_sample
+    label: AI算力代表股样本情绪
+    market: US
+    symbols: ["NVDA", "AMD", "AVGO", "MSFT", "AMZN", "GOOGL", "META"]
+    min_valid_n: 4
+    thresholds:
+      strong_gt: 1.0
+      weak_lt: -1.0
+    note: "样本中位启发式；非全行业情绪；无第三方情绪 API / 不用 LLM 算上涨比"
+  ai_index:
+    id: us_ai_compute
+    name: AI算力自建等权指数
+    market: US
+    constituents: ["NVDA", "AMD", "AVGO"]
+    method: equal_weight_returns
+    base_level: 100.0
+    note: "R_t=成分日收益等权均值；I_t=I_(t-1)*(1+R_t)；基期100；非官方指数"
+
 markets:
   indices:
     - id: nasdaq_composite
@@ -50,6 +71,15 @@ markets:
       basket_method: equal_weight
       basket: ["300308", "300502", "002281"]
       note: "无稳定官方光模块指数；等权篮子（中际旭创/新易盛/光迅科技），不得称为官方指数"
+    - id: us_ai_compute
+      name: AI算力自建等权指数
+      ticker: ""
+      market: US
+      enabled: true
+      basket_method: equal_weight_returns
+      basket: ["NVDA", "AMD", "AVGO"]
+      base_level: 100.0
+      note: "自建等权收益链式指数（NVDA/AMD/AVGO）；基期100；非官方指数；缺成分则不写当日点位"
 
   equities:
     - symbol: NVDA

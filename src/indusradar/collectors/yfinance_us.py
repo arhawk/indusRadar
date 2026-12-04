@@ -1,4 +1,9 @@
-"""Market bars via yfinance — US equities, verified indices, and Yahoo-listed CN ETFs."""
+"""Market bars via yfinance — US equities, verified indices, and Yahoo-listed CN ETFs.
+
+Primary Yahoo-family collector. Null/stub closes may be filled by yahoo_chart_daily
+(Yahoo 体系备用 — same family redundancy, not independent cross-validation) or by
+eastmoney_kline_daily (separate vendor).
+"""
 
 from __future__ import annotations
 

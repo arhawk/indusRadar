@@ -28,4 +28,10 @@ def test_load_sources():
     yf = next(s for s in src.sources if s.source_id == "yfinance_us_daily")
     assert "yahoo_chart_daily" in yf.fallback_source_ids
     assert "eastmoney_kline_daily" in yf.fallback_source_ids
+    # Same Yahoo family = redundancy only; never labeled independent cross-validation.
+    assert "Yahoo 体系备用" in (yf.notes or "")
+    assert "不作独立交叉验证" in (yf.notes or "")
+    chart = next(s for s in src.sources if s.source_id == "yahoo_chart_daily")
+    assert "Yahoo 体系备用" in chart.name
+    assert "非独立交叉验证" in (chart.notes or "")
     assert src.llm.get("provider") == "deepseek"

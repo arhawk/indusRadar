@@ -12,9 +12,7 @@ from sqlalchemy.orm import Session
 from indusradar.calendar_util import market_as_of_map
 from indusradar.config_loader import load_watchlist
 from indusradar.db.models import (
-    DailyMetricRow,
     MacroObservationRow,
-    MarketObservationRow,
     RawDocumentRow,
     ReportRunRow,
     SourceHealthRow,
@@ -22,10 +20,16 @@ from indusradar.db.models import (
 from indusradar.llm.deepseek import DeepSeekClient
 from indusradar.quality import allow_as_fact
 from indusradar.reports.event_window import classify_period_new, events_in_window
+from indusradar.reports.market_core_viz import (
+    DATA_SHORT,
+    build_market_core_viz,
+    collect_missing_from_viz,
+    outline_market_core_from_viz,
+)
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
 from indusradar.settings import REPO_ROOT, Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v3"
+PROMPT_VERSION = "daily_outline_v4"
 MISSING = "暂无可靠公开数据"
 NO_NEW = "本期未发现新增可靠公开信息"
 
@@ -85,6 +89,7 @@ def build_daily_report(
     summary = soft.get("summary") or _default_summary(outline, trade_date)
     sections = {k: outline[k] for k in OUTLINE_ORDER if k in outline}
     as_of = market_as_of_map(session, trade_date)
+    viz_payload = outline.pop("_market_core_viz", {})
 
     report = DailyReport(
         report_id=f"daily-{trade_date.isoformat()}",
@@ -94,6 +99,7 @@ def build_daily_report(
         summary=summary if isinstance(summary, str) else str(summary),
         market_as_of=as_of,
         sections=sections,
+        market_core_viz=viz_payload,
         missing_fields=missing,
         evidence_index=evidence_index,
         generated_at=datetime.now(timezone.utc),
@@ -122,50 +128,6 @@ def build_outline(
     missing: list[str] = []
     watchlist = load_watchlist(settings.watchlist_path)
 
-    def obs(symbol: str, market: str | None = None) -> MarketObservationRow | None:
-        q = select(MarketObservationRow).where(
-            MarketObservationRow.symbol == symbol,
-            MarketObservationRow.trade_date == trade_date,
-            MarketObservationRow.is_mock.is_(False),
-            MarketObservationRow.close.is_not(None),
-        )
-        if market:
-            q = q.where(MarketObservationRow.market == market)
-        # prefer non-proxy providers when duplicates
-        rows = session.scalars(q.order_by(MarketObservationRow.fetched_at.desc())).all()
-        if not rows:
-            return None
-        pref = [
-            "baostock",
-            "akshare",
-            "yfinance",
-            "yahoo_chart",
-            "eastmoney_kline",
-            "basket_equal_weight",
-        ]
-        rows_sorted = sorted(
-            rows,
-            key=lambda r: pref.index(r.provider) if r.provider in pref else 99,
-        )
-        return rows_sorted[0]
-
-    def fmt_pct(row: MarketObservationRow | None) -> str:
-        if not row or row.pct_change is None:
-            return MISSING
-        return (
-            f"{row.pct_change:+.2f}% | close={row.close} | "
-            f"{row.provider} | {row.trade_date.isoformat()} | {row.timezone}"
-        )
-
-    def fmt_px(row: MarketObservationRow | None) -> str:
-        if not row or row.close is None:
-            return MISSING
-        ccy = getattr(row, "currency", None) or ""
-        return (
-            f"close={row.close} {ccy} | 1d={_pct(row.pct_change)} | "
-            f"{row.provider} | {row.trade_date.isoformat()}"
-        )
-
     def macro_rows(series_id: str) -> list[MacroObservationRow]:
         return list(
             session.scalars(
@@ -193,91 +155,11 @@ def build_outline(
                 return r
         return best
 
-    def fmt_macro(series_id: str, label: str) -> str:
-        primary = macro(series_id)
-        if not primary:
-            return MISSING
-        note = f" | note={primary.notes}" if primary.notes else ""
-        line = (
-            f"{label}={primary.value} {primary.unit} | asof={primary.observation_date.isoformat()} | "
-            f"{primary.provider}{note}"
-        )
-        # If primary is proxy, also surface recent FRED when present.
-        if primary.provider != "fred_csv":
-            fred = next((r for r in macro_rows(series_id) if r.provider == "fred_csv"), None)
-            if fred:
-                line += (
-                    f"； FRED最近={fred.value} asof={fred.observation_date.isoformat()}"
-                )
-        return line
-
-    nasdaq = obs("nasdaq_composite", "US")
-    nvda = obs("NVDA", "US")
-    sox = obs("sox", "US")
-    smh = obs("us_semi_etf_smh", "US")
-    cn_semi = obs("cn_semiconductor", "CN")
-    cn_chip = obs("cn_chip_etf", "CN")
-    optical = obs("cn_optical_module", "CN")
-
+    market_viz = build_market_core_viz(session, trade_date, settings=settings)
+    missing.extend(collect_missing_from_viz(market_viz))
     dgs2 = macro("DGS2")
     dgs10 = macro("DGS10")
     dollar = macro("DTWEXBGS")
-
-    for label, row in [
-        ("纳指", nasdaq),
-        ("英伟达", nvda),
-        ("SOX", sox),
-        ("SMH", smh),
-        ("CN半导体ETF", cn_semi),
-        ("光模块篮子", optical),
-        ("美债2Y", dgs2),
-        ("美债10Y", dgs10),
-        ("美元代理", dollar),
-    ]:
-        if row is None:
-            missing.append(label)
-
-    # AI compute board sentiment heuristic from US equity metrics
-    us_syms = ["NVDA", "AMD", "AVGO", "MSFT", "AMZN", "GOOGL", "META"]
-    pcts: list[float] = []
-    for sym in us_syms:
-        m = session.scalar(
-            select(DailyMetricRow).where(
-                DailyMetricRow.symbol == sym,
-                DailyMetricRow.trade_date == trade_date,
-            )
-        )
-        row = obs(sym, "US")
-        val = m.pct_change_1d if m and m.pct_change_1d is not None else (
-            row.pct_change if row else None
-        )
-        if val is not None:
-            pcts.append(float(val))
-    if pcts:
-        med = sorted(pcts)[len(pcts) // 2]
-        if med > 1:
-            sentiment = f"强（启发式：美股算力相关样本中位1d={med:+.2f}%）"
-        elif med < -1:
-            sentiment = f"弱（启发式：美股算力相关样本中位1d={med:+.2f}%）"
-        else:
-            sentiment = f"中（启发式：美股算力相关样本中位1d={med:+.2f}%）"
-        ai_board = sentiment
-    else:
-        ai_board = MISSING
-        missing.append("AI算力板块情绪")
-
-    # AI算力指数 proxy: equal-weight 1d of NVDA/AMD/AVGO if all present
-    ai_proxy_rows = [obs(s, "US") for s in ("NVDA", "AMD", "AVGO")]
-    ai_pcts = [float(r.pct_change) for r in ai_proxy_rows if r is not None and r.pct_change is not None]
-    ai_closes = [r.close for r in ai_proxy_rows if r is not None and r.close is not None]
-    if len(ai_pcts) == 3:
-        ai_idx = (
-            f"自建等权代理(NVDA/AMD/AVGO) 1d={sum(ai_pcts)/3:+.2f}% "
-            f"| closes={ai_closes} | 非官方指数"
-        )
-    else:
-        ai_idx = MISSING
-        missing.append("AI算力指数")
 
     # Event window: trade_date ± lookback using event_date (else created_at). Not "last N rows".
     window_start = trade_date - timedelta(days=3)
@@ -312,34 +194,7 @@ def build_outline(
             "当日最大利空点": MISSING,
             "交易日": trade_date.isoformat(),
         },
-        "2_市场核心数据": {
-            "美股算力端": {
-                "纳指涨跌幅": fmt_pct(nasdaq),
-                "英伟达涨跌幅": fmt_pct(nvda),
-                "英伟达价格": fmt_px(nvda),
-                "AI算力板块情绪": ai_board,
-                "美债2Y": fmt_macro("DGS2", "2Y"),
-                "美债10Y": fmt_macro("DGS10", "10Y"),
-                "美元指数": fmt_macro("DTWEXBGS", "USD"),
-            },
-            "A股赛道指数": {
-                "半导体指数": (
-                    f"ETF代理512480 {fmt_pct(cn_semi)}"
-                    if cn_semi
-                    else MISSING
-                ),
-                "半导体补充_SOX": fmt_pct(sox),
-                "半导体补充_SMH": fmt_pct(smh),
-                "芯片ETF_159995": fmt_pct(cn_chip) if cn_chip else MISSING,
-                "光模块指数": (
-                    f"自定义等权篮子 {fmt_pct(optical)} | 非官方指数"
-                    if optical
-                    else MISSING
-                ),
-                "AI算力指数": ai_idx,
-                "北向净流入/流出": _fmt_hsgt_north(session, trade_date, missing),
-            },
-        },
+        "2_市场核心数据": outline_market_core_from_viz(market_viz),
         "3_产业当日真实数据": _industry_from_events(events),
         "4_一级组合标的当日跟踪": {
             "观察池": entity_names,
@@ -389,87 +244,27 @@ def build_outline(
         },
     }
 
-    # Seed core sentiment heuristically from ai_board
-    if ai_board != MISSING:
-        if "强" in ai_board:
+    # Seed core sentiment heuristically from AI board level
+    sent = market_viz["regions"]["AI算力板块情绪"]
+    if sent.get("status") == "ok":
+        level = sent.get("level")
+        if level == "强":
             outline["1_当日核心结论"]["盘面情绪"] = "偏多（启发式，待审核）"
-        elif "弱" in ai_board:
+        elif level == "弱":
             outline["1_当日核心结论"]["盘面情绪"] = "偏空（启发式，待审核）"
         else:
             outline["1_当日核心结论"]["盘面情绪"] = "中性（启发式，待审核）"
+
+    # Keep structured viz payload for viewer / JSON sidecar (not rendered as MD bullets).
+    outline["_market_core_viz"] = {
+        "trade_date": market_viz["trade_date"],
+        "regions": market_viz["regions"],
+    }
 
     if not session.scalar(select(RawDocumentRow).where(RawDocumentRow.is_mock.is_(False)).limit(1)):
         missing.append("news documents")
 
     return outline, missing, evidence_index, events
-
-
-def _pct(v: float | None) -> str:
-    if v is None:
-        return "n/a"
-    return f"{v:+.2f}%"
-
-
-def _macro_on(
-    session: Session, series_id: str, trade_date: date, *, providers: tuple[str, ...] | None = None
-) -> MacroObservationRow | None:
-    q = (
-        select(MacroObservationRow)
-        .where(
-            MacroObservationRow.series_id == series_id,
-            MacroObservationRow.observation_date == trade_date,
-        )
-        .order_by(MacroObservationRow.fetched_at.desc())
-    )
-    rows = list(session.scalars(q).all())
-    if providers:
-        for pref in providers:
-            for row in rows:
-                if row.provider == pref:
-                    return row
-    return rows[0] if rows else None
-
-
-def _yi_from_wan(value: float) -> str:
-    """Format 万元 → 亿元 with sign."""
-    yi = value / 10_000.0
-    return f"{yi:+.2f}亿" if yi != 0 else "0.00亿"
-
-
-def _fmt_hsgt_north(session: Session, trade_date: date, missing: list[str]) -> str:
-    """Surface East Money northbound close figures; never invent net inflow."""
-    net = _macro_on(
-        session, "HSGT_NORTH_NET", trade_date, providers=("eastmoney_hsgt",)
-    )
-    north_deal = _macro_on(
-        session, "HSGT_NORTH_DEAL_AMT", trade_date, providers=("eastmoney_hsgt",)
-    )
-    sh_deal = _macro_on(
-        session, "HSGT_SH_DEAL_AMT", trade_date, providers=("eastmoney_hsgt",)
-    )
-    sz_deal = _macro_on(
-        session, "HSGT_SZ_DEAL_AMT", trade_date, providers=("eastmoney_hsgt",)
-    )
-    if not any((net, north_deal, sh_deal, sz_deal)):
-        missing.append("北向净流入/流出")
-        return MISSING
-
-    parts: list[str] = []
-    if net is not None:
-        parts.append(f"净买入={_yi_from_wan(float(net.value))}({net.unit})")
-    else:
-        parts.append("净买入=停披(交易所约2024-08起不再披露日频净流入，非估算)")
-
-    if north_deal is not None:
-        parts.append(f"北向成交额={_yi_from_wan(float(north_deal.value)).lstrip('+')}")
-    if sh_deal is not None:
-        parts.append(f"沪股通成交={_yi_from_wan(float(sh_deal.value)).lstrip('+')}")
-    if sz_deal is not None:
-        parts.append(f"深股通成交={_yi_from_wan(float(sz_deal.value)).lstrip('+')}")
-
-    provider = (net or north_deal or sh_deal or sz_deal).provider  # type: ignore[union-attr]
-    parts.append(f"{provider} asof={trade_date.isoformat()}")
-    return " | ".join(parts)
 
 
 def _source_health_lines(session: Session) -> list[str]:
@@ -554,10 +349,12 @@ def _industry_from_events(events: list[Event]) -> dict[str, Any]:
 
 
 def _default_summary(outline: dict[str, Any], trade_date: date) -> str:
-    mkt = outline["2_市场核心数据"]["美股算力端"]
+    mkt = outline["2_市场核心数据"]
+    global_core = mkt.get("全球市场与核心标的") or {}
+    sentiment = mkt.get("AI算力板块情绪", DATA_SHORT)
     return (
-        f"{trade_date.isoformat()} 草稿：纳指 {mkt['纳指涨跌幅']}；"
-        f"NVDA {mkt['英伟达涨跌幅']}；情绪 {mkt['AI算力板块情绪']}。"
+        f"{trade_date.isoformat()} 草稿：纳指 {global_core.get('纳指', DATA_SHORT)}；"
+        f"NVDA {global_core.get('英伟达', DATA_SHORT)}；情绪 {sentiment}。"
     )
 
 

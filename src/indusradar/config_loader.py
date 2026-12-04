@@ -24,11 +24,39 @@ class IndexConfig(BaseModel):
     enabled: bool = False
     note: str | None = None
     basket: list[str] = Field(default_factory=list)
-    basket_method: str | None = None  # e.g. equal_weight
+    basket_method: str | None = None  # equal_weight | equal_weight_returns
+    base_level: float | None = None
 
     def yahoo_ticker(self) -> str | None:
         t = (self.ticker or "").strip()
         return t or None
+
+
+class AiSentimentConfig(BaseModel):
+    id: str = "ai_compute_sample"
+    label: str = "AI算力代表股样本情绪"
+    market: str = "US"
+    symbols: list[str] = Field(default_factory=list)
+    min_valid_n: int = 4
+    thresholds: dict[str, float] = Field(
+        default_factory=lambda: {"strong_gt": 1.0, "weak_lt": -1.0}
+    )
+    note: str | None = None
+
+
+class AiIndexConfig(BaseModel):
+    id: str = "us_ai_compute"
+    name: str = "AI算力自建等权指数"
+    market: str = "US"
+    constituents: list[str] = Field(default_factory=list)
+    method: str = "equal_weight_returns"
+    base_level: float = 100.0
+    note: str | None = None
+
+
+class MarketCoreConfig(BaseModel):
+    ai_sentiment: AiSentimentConfig = Field(default_factory=AiSentimentConfig)
+    ai_index: AiIndexConfig = Field(default_factory=AiIndexConfig)
 
 
 class EntityConfig(BaseModel):
@@ -49,6 +77,7 @@ class TopicConfig(BaseModel):
 
 class WatchlistConfig(BaseModel):
     market_data_policy: dict[str, Any] = Field(default_factory=dict)
+    market_core: MarketCoreConfig = Field(default_factory=MarketCoreConfig)
     markets: dict[str, Any] = Field(default_factory=dict)
     entities: list[EntityConfig] = Field(default_factory=list)
     topics: list[TopicConfig] = Field(default_factory=list)

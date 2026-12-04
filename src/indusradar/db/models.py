@@ -93,9 +93,44 @@ class DailyMetricRow(Base):
     market: Mapped[str] = mapped_column(String(8), nullable=False)
     trade_date: Mapped[date] = mapped_column(Date, nullable=False)
     close: Mapped[float | None] = mapped_column(Float)
-    pct_change_1d: Mapped[float | None] = mapped_column(Float)
+    previous_close: Mapped[float | None] = mapped_column(Float)
+    return_1d: Mapped[float | None] = mapped_column(Float)  # decimal return, e.g. 0.0123
+    pct_change_1d: Mapped[float | None] = mapped_column(Float)  # percent, e.g. 1.23
     pct_change_5d: Mapped[float | None] = mapped_column(Float)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str | None] = mapped_column(String(64))
+    is_partial: Mapped[bool] = mapped_column(Boolean, default=False)
+    data_status: Mapped[str] = mapped_column(String(32), default="available")
+    # available | partial | unavailable
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class BoardSentimentRow(Base):
+    """Persisted sample-board sentiment (e.g. AI compute equity sample)."""
+
+    __tablename__ = "board_sentiment"
+    __table_args__ = (
+        UniqueConstraint("board_id", "trade_date", name="uq_board_sentiment"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    board_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    as_of: Mapped[date] = mapped_column(Date, nullable=False)
+    level: Mapped[str | None] = mapped_column(String(16))
+    median_pct: Mapped[float | None] = mapped_column(Float)
+    advance_ratio: Mapped[float | None] = mapped_column(Float)
+    sample_n: Mapped[int] = mapped_column(Integer, default=0)
+    valid_n: Mapped[int] = mapped_column(Integer, default=0)
+    advance_n: Mapped[int] = mapped_column(Integer, default=0)
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    # available | partial | unavailable
+    constituents_json: Mapped[str] = mapped_column(Text, default="[]")
+    thresholds_json: Mapped[str] = mapped_column(Text, default="{}")
+    method: Mapped[str] = mapped_column(String(64), default="median_heuristic")
+    source: Mapped[str] = mapped_column(String(64), default="daily_metrics")
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

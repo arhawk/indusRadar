@@ -1,8 +1,10 @@
-"""Yahoo Finance chart v8 HTTP fallback — fills closes when yfinance bars are stubs.
+"""Yahoo chart v8 — Yahoo 体系备用 close fill when yfinance bars are stubs.
 
-Uses query1 chart JSON (not the yfinance SDK). When a daily bar's close is null but
-meta.regularMarketTime falls on that exchange-local day, uses regularMarketPrice as
-the session close. Never invents prices: skips symbols/days with no usable close.
+Same Yahoo Finance family as yfinance (redundancy / 体系备用 only — never treat as
+independent cross-validation). Uses query1 chart JSON (not the yfinance SDK).
+When a daily bar's close is null but meta.regularMarketTime falls on that
+exchange-local day, uses regularMarketPrice as the session close. Never invents
+prices: skips symbols/days with no usable close.
 """
 
 from __future__ import annotations

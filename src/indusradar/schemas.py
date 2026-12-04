@@ -123,6 +123,7 @@ class DailyReport(BaseModel):
     summary: str | None = None
     market_as_of: dict[str, Any] = Field(default_factory=dict)
     sections: dict[str, Any] = Field(default_factory=dict)
+    market_core_viz: dict[str, Any] = Field(default_factory=dict)
     missing_fields: list[str] = Field(default_factory=list)
     evidence_index: list[Evidence] = Field(default_factory=list)
     generated_at: datetime

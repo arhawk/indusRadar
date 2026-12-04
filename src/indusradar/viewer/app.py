@@ -1,8 +1,11 @@
-"""Minimal local viewer — report MD/PDF download only."""
+"""Minimal local viewer — report MD/PDF download + daily market-core viz."""
 
 from __future__ import annotations
 
+import json
+import re
 import sys
+from datetime import date
 from pathlib import Path
 
 # Prefer editable src layout over any stale installed copy.
@@ -28,6 +31,7 @@ if _missing:
 from indusradar.db.session import get_session, init_db
 from indusradar.reports.pdf import PdfError, discover_reports, ensure_pdf
 from indusradar.settings import REPO_ROOT, get_settings
+from indusradar.viewer.market_core_panel import render_market_core_panel
 
 st.set_page_config(page_title=BRAND, layout="wide")
 st.title(BRAND)
@@ -83,10 +87,39 @@ else:
         f"`{art.stem}` · files: {', '.join(available) or 'none'} · `{art.directory}`"
     )
 
+    # Daily-only market-core visualization (weekly unchanged).
+    daily_match = re.fullmatch(r"daily-(\d{4}-\d{2}-\d{2})", art.stem)
+    if daily_match:
+        trade_date = date.fromisoformat(daily_match.group(1))
+        viz = None
+        viz_path = art.directory / f"{art.stem}.market_core.json"
+        if viz_path.exists():
+            try:
+                viz = json.loads(viz_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                viz = None
+        with get_session(settings) as session:
+            # Prefer live DB rebuild so yield history charts stay complete;
+            # fall back to sidecar regions-only payload if DB empty.
+            try:
+                render_market_core_panel(
+                    session, trade_date, settings=settings, viz=None
+                )
+            except Exception as exc:  # noqa: BLE001
+                if viz:
+                    st.warning(f"Live viz rebuild failed ({exc}); using sidecar.")
+                    render_market_core_panel(
+                        session, trade_date, settings=settings, viz=viz
+                    )
+                else:
+                    st.error(f"Market-core viz unavailable: {exc}")
+        st.divider()
+
     md_text = ""
     if art.md and art.md.exists():
         md_text = art.md.read_text(encoding="utf-8")
-        st.markdown(md_text)
+        with st.expander("完整日报 Markdown", expanded=True):
+            st.markdown(md_text)
         with st.expander("Raw Markdown source", expanded=False):
             st.code(md_text, language="markdown")
     elif runs:

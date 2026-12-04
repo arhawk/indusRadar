@@ -13,7 +13,7 @@
 | 能力 | 当前实现 | 结论 |
 |---|---|---|
 | A 股个股日线 | `akshare_cn.py`，失败后 `baostock_cn.py` | 已有，需加强交易日/复权口径和质量检查 |
-| 美股个股、指数、ETF 日线 | `yfinance_us.py` | 已有；当前也通过 Yahoo ticker 拉取 A 股 ETF 代理 |
+| 美股个股、指数、ETF 日线 | `yfinance_us.py` + `yahoo_chart.py`（Yahoo 体系备用） | 已有；当前也通过 Yahoo ticker 拉取 A 股 ETF 代理。yfinance 与 yahoo_chart 同属 Yahoo 体系，仅为冗余兜底，**不作独立交叉验证**；东财 kline 才是异源备用 |
 | 光模块自定义等权篮子 | `basket.py` | 已有，依赖成分股行情 |
 | 美国利率、美元广义指数 | `fred_macro.py` | 已有，使用 FRED CSV；DTWEXBGS 不是 ICE DXY |
 | 北向收盘汇总 | `eastmoney_hsgt.py` | 东方财富 history + kamt；成交额入库，净买入仅 API 原样 |

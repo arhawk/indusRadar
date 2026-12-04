@@ -142,6 +142,12 @@ def write_daily_artifacts(report: DailyReport, out_dir: Path) -> tuple[Path, Pat
     md = render_daily_markdown(report)
     md_path = write_markdown(out_dir / f"{report.report_id}.md", md)
     docx_path = write_daily_docx(report, out_dir / f"{report.report_id}.docx")
+    if report.market_core_viz:
+        viz_path = out_dir / f"{report.report_id}.market_core.json"
+        viz_path.write_text(
+            json.dumps(report.market_core_viz, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     return md_path, docx_path
 
 
@@ -216,6 +222,8 @@ def _weekly_heading(key: str) -> str:
 def _add_structured(doc: Document, val: Any, level: int = 2) -> None:
     if isinstance(val, dict):
         for k, v in val.items():
+            if str(k).startswith("_"):
+                continue
             if isinstance(v, (dict, list)):
                 doc.add_heading(str(k), level=min(level, 3))
                 _add_structured(doc, v, level=min(level + 1, 3))
@@ -249,6 +257,8 @@ def _fmt_lines(val: Any, indent: int = 0) -> list[str]:
     if isinstance(val, dict):
         lines = []
         for k, v in val.items():
+            if str(k).startswith("_"):
+                continue
             if isinstance(v, (dict, list)):
                 lines.append(f"{pad}- **{k}**")
                 lines.extend(_fmt_lines(v, indent + 1))

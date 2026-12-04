@@ -10,7 +10,10 @@ from datetime import timedelta
 
 from indusradar.collectors.akshare_cn import AKShareCNCollector
 from indusradar.collectors.baostock_cn import BaoStockCNCollector
-from indusradar.collectors.basket import build_equal_weight_baskets
+from indusradar.collectors.basket import (
+    build_equal_weight_baskets,
+    build_equal_weight_return_indices,
+)
 from indusradar.collectors.eastmoney_hsgt import EastMoneyHSGTCollector
 from indusradar.collectors.eastmoney_kline import EastMoneyKlineCollector
 from indusradar.collectors.fred_macro import FredMacroCollector
@@ -94,8 +97,11 @@ def run_collect(
             settings,
         )
 
-    # Free close fallbacks when yfinance returns open-only / null-close stubs.
+    # Close fallbacks when yfinance returns open-only / null-close stubs.
     # Each source only persists bars with a real close (never invents).
+    # yahoo_chart = Yahoo 体系备用 (same Yahoo family as yfinance — redundancy only,
+    # never document/UI-label as independent cross-validation).
+    # eastmoney_kline = separate-vendor fallback.
     if "yahoo_chart_daily" in enabled:
         _run_one(
             report,
@@ -162,6 +168,30 @@ def run_collect(
     except Exception as exc:  # noqa: BLE001
         report.results.append(
             CollectorResult(name="basket_equal_weight", ok=False, error=str(exc)[:300])
+        )
+
+    # AI equal-weight-return index (and any other equal_weight_returns baskets).
+    def _return_index():
+        with get_session(settings) as session:
+            rows = build_equal_weight_return_indices(session, days, watchlist)
+            written = upsert_market_observations(session, rows)
+        return rows, written
+
+    try:
+        idx_rows, idx_written = _return_index()
+        report.results.append(
+            CollectorResult(
+                name="index_equal_weight_returns",
+                ok=True,
+                count=len(idx_rows),
+                written=idx_written,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        report.results.append(
+            CollectorResult(
+                name="index_equal_weight_returns", ok=False, error=str(exc)[:300]
+            )
         )
 
     # Macro needs a wider calendar window (yields skip weekends / publish with lag).
