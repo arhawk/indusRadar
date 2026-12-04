@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "task_id",
+    "task_version",
+    "input_id",
+    "result",
+    "validation_status"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "task_version": {
+      "type": "string"
+    },
+    "input_id": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "unknown_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "validation_status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "unknown",
+        "error",
+        "not_configured",
+        "PENDING_REVIEW"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "evidence_grade",
+        "event_status",
+        "evidence_completeness",
+        "direct_evidence"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "evidence_grade": {
+          "type": "string"
+        },
+        "event_status": {
+          "type": "string"
+        },
+        "evidence_completeness": {
+          "type": "string"
+        },
+        "source_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "direct_evidence": {
+          "type": "string",
+          "enum": [
+            "YES",
+            "NO",
+            "UNKNOWN"
+          ]
+        },
+        "independent_source_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "classification_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence_spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

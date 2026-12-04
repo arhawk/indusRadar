@@ -26,6 +26,7 @@ dependencies = [
   "yfinance>=0.2",
   "akshare>=1.14",
   "baostock>=0.8",
+  "jsonschema>=4.20",
 ]
 
 [project.optional-dependencies]

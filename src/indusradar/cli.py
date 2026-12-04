@@ -210,6 +210,76 @@ def cron_hint() -> None:
     console.print(CRON_HINT)
 
 
+@app.command("jev-list")
+def jev_list() -> None:
+    """List registered Jev tasks J01–J10 (labels + kind)."""
+    from indusradar.jev.registry import list_tasks
+
+    table = Table(title=f"{BRAND} Jev Task Registry")
+    table.add_column("Task")
+    table.add_column("Kind")
+    table.add_column("Version")
+    table.add_column("Title")
+    table.add_column("Labels")
+    for t in list_tasks():
+        labels = ",".join(t.labels[:6])
+        if len(t.labels) > 6:
+            labels += f",…(+{len(t.labels) - 6})"
+        if t.score_scale:
+            labels = f"score {t.score_scale[0]}–{t.score_scale[1]}"
+        table.add_row(t.task_id, t.kind.value, t.version, t.title, labels or "—")
+    console.print(table)
+
+
+@app.command("jev-run")
+def jev_run(
+    task: str = typer.Option(..., "--task", help="J01..J10 or full task_id"),
+    text: str = typer.Option("", "--text", help="Input text (may be empty → UNKNOWN)"),
+    input_id: str = typer.Option("cli", "--input-id"),
+    raise_missing: bool = typer.Option(False, "--raise-missing"),
+) -> None:
+    """Run one Jev registry task (soft-fail without JEV_API_KEY)."""
+    from indusradar.jev.registry import run_task
+
+    settings = get_settings()
+    init_db(settings)
+    with get_session(settings) as session:
+        result = run_task(
+            task,
+            input_id=input_id,
+            text=text,
+            settings=settings,
+            raise_if_missing=raise_missing,
+            session=session,
+        )
+    console.print(
+        f"[green]{BRAND}[/green] {result.task_id} status={result.validation_status} "
+        f"version={result.task_version}"
+    )
+    if result.error:
+        console.print(f"  error: {result.error[:300]}")
+    if result.result is not None:
+        console.print(f"  result: {result.result}")
+    if result.unknown_fields:
+        console.print(f"  unknown_fields: {', '.join(result.unknown_fields)}")
+
+
+@app.command("jev-eval")
+def jev_eval() -> None:
+    """Run offline Jev fixture eval (UNKNOWN / schema smoke)."""
+    from indusradar.jev.eval_runner import run_eval
+
+    report = run_eval()
+    console.print(f"[green]{BRAND}[/green] jev-eval fixtures={report['fixture_count']}")
+    for tid, row in report["tasks"].items():
+        acc = row["accuracy"]
+        acc_s = f"{acc:.2%}" if acc is not None else "n/a"
+        console.print(
+            f"  {tid}: n={row['n']} unknown_rate={row['unknown_rate']:.2%} "
+            f"accuracy={acc_s} not_configured={row['not_configured']}"
+        )
+
+
 @app.command("configure-jev")
 def configure_jev(
     api_key: str = typer.Option(
