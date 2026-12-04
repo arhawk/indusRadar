@@ -5,6 +5,7 @@ from __future__ import annotations
 from indusradar.jev.adapter import JevAdapter, JevNotConfiguredError, JevTaskKind
 from indusradar.jev.env_file import (
     DEFAULT_JEV_BASE_URL,
+    DEFAULT_JEV_MODEL,
     ENV_JEV_API_KEY,
     ENV_JEV_BASE_URL,
     ENV_JEV_MODEL,
@@ -14,15 +15,17 @@ from indusradar.jev.env_file import (
 from indusradar.settings import Settings, clear_settings_cache
 
 
-def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
+def test_adapter_soft_fail_without_key_on_paid_model(monkeypatch, tmp_path):
+    """Paid Jev ids still require a key; free ids may call keyless."""
     monkeypatch.delenv("JEV_API_KEY", raising=False)
     monkeypatch.delenv("INDUSRADAR_JEV_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.setattr(
         "indusradar.jev.adapter.read_jev_env",
         lambda *_a, **_k: {
             ENV_JEV_API_KEY: "",
-            ENV_JEV_BASE_URL: "https://www.jevai.org",
-            ENV_JEV_MODEL: "",
+            ENV_JEV_BASE_URL: DEFAULT_JEV_BASE_URL,
+            ENV_JEV_MODEL: "jev-1.13",
         },
     )
     clear_settings_cache()
@@ -30,8 +33,8 @@ def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="",
-        jev_base_url="https://www.jevai.org",
-        jev_model="",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
+        jev_model="jev-1.13",
     )
     adapter = JevAdapter(settings)
     assert not adapter.configured
@@ -46,21 +49,44 @@ def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
     assert choice.task_kind is JevTaskKind.CHOICE
 
 
-def test_adapter_raise_if_missing(tmp_path, monkeypatch):
+def test_free_model_configured_without_key(tmp_path, monkeypatch):
     monkeypatch.delenv("JEV_API_KEY", raising=False)
-    monkeypatch.delenv("INDUSRADAR_JEV_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.setattr(
         "indusradar.jev.adapter.read_jev_env",
         lambda *_a, **_k: {
             ENV_JEV_API_KEY: "",
-            ENV_JEV_BASE_URL: "https://www.jevai.org",
-            ENV_JEV_MODEL: "",
+            ENV_JEV_BASE_URL: DEFAULT_JEV_BASE_URL,
+            ENV_JEV_MODEL: DEFAULT_JEV_MODEL,
         },
     )
     settings = Settings(
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
+        jev_model=DEFAULT_JEV_MODEL,
+    )
+    assert JevAdapter(settings).configured
+
+
+def test_adapter_raise_if_missing(tmp_path, monkeypatch):
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    monkeypatch.delenv("INDUSRADAR_JEV_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "indusradar.jev.adapter.read_jev_env",
+        lambda *_a, **_k: {
+            ENV_JEV_API_KEY: "",
+            ENV_JEV_BASE_URL: DEFAULT_JEV_BASE_URL,
+            ENV_JEV_MODEL: "jev-1.13",
+        },
+    )
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
+        jev_api_key="",
+        jev_model="jev-1.13",
     )
     adapter = JevAdapter(settings)
     try:
@@ -77,42 +103,43 @@ def test_adapter_raise_if_missing(tmp_path, monkeypatch):
 
 
 def test_adapter_http_soft_fails_on_transport_error(tmp_path, monkeypatch):
-    """Key present → real Decisions HTTP; transport errors soft-fail (no pipeline crash)."""
+    """Key present → real SystemOne HTTP; transport errors soft-fail (no pipeline crash)."""
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="test-key-not-real",
-        jev_base_url="https://www.jevai.org",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
         jev_model="jev-latest",
     )
     adapter = JevAdapter(settings)
     assert adapter.configured
-    assert adapter.model == "typesafe-ai/jev"  # legacy alias normalized
-    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
+    assert adapter.model == DEFAULT_JEV_MODEL  # legacy alias normalized
+    assert adapter.systemone_url() == DEFAULT_JEV_BASE_URL
 
     def _boom(**_kwargs):
         raise RuntimeError("simulated transport failure")
 
-    monkeypatch.setattr(adapter, "_post_decisions", _boom)
+    monkeypatch.setattr(adapter, "_post_systemone", _boom)
     result = adapter.noul(task_id="J09", input_id="e1", text="order evidence?")
     assert result.validation_status == "error"
     assert result.result is None
-    assert "decisions" in (result.error or "").lower() or "failed" in (result.error or "").lower()
+    assert "systemone" in (result.error or "").lower() or "failed" in (result.error or "").lower()
 
 
-def test_decisions_url_resolution():
+def test_systemone_url_resolution():
     settings = Settings(
         _env_file=None,
         jev_api_key="x",
-        jev_base_url="https://www.jevai.org",
-        jev_model="typesafe-ai/jev",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
+        jev_model=DEFAULT_JEV_MODEL,
     )
     adapter = JevAdapter(settings)
-    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
-    adapter.base_url = "https://www.jevai.org/api/v1"
-    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
-    adapter.base_url = "https://www.jevai.org/api/v1/decisions"
-    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
-    assert DEFAULT_JEV_BASE_URL == "https://www.jevai.org"
+    assert adapter.systemone_url() == DEFAULT_JEV_BASE_URL
+    adapter.base_url = "https://opencode.ai/inference/systemone/v1"
+    assert adapter.systemone_url() == "https://opencode.ai/inference/systemone/v1/systemone"
+    adapter.base_url = "https://opencode.ai/zen/v1"
+    assert adapter.systemone_url() == "https://opencode.ai/zen/v1/systemone"
+    assert DEFAULT_JEV_BASE_URL.endswith("/systemone")
+    assert DEFAULT_JEV_MODEL == "jev-1.13-free"
 
 
 def test_model_alias_normalization(tmp_path):
@@ -120,25 +147,25 @@ def test_model_alias_normalization(tmp_path):
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="x",
-        jev_base_url="https://www.jevai.org",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
         jev_model="jev-latest",
     )
-    assert JevAdapter(settings).model == "typesafe-ai/jev"
+    assert JevAdapter(settings).model == DEFAULT_JEV_MODEL
 
 
-def test_adapter_maps_choice_from_envelope(tmp_path, monkeypatch):
+def test_adapter_maps_choice_from_systemone(tmp_path, monkeypatch):
     settings = Settings(
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="test-key",
-        jev_base_url="https://www.jevai.org",
-        jev_model="jev-latest",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
+        jev_model="jev-1.13-free",
     )
     adapter = JevAdapter(settings)
 
     def _fake(**_kwargs):
         return {
-            "decision": "ADVANCED_PACKAGING",
+            "model": "jev-1.13-free",
             "answers": {
                 "q": {
                     "choice": "ADVANCED_PACKAGING",
@@ -148,7 +175,7 @@ def test_adapter_maps_choice_from_envelope(tmp_path, monkeypatch):
             },
         }
 
-    monkeypatch.setattr(adapter, "_post_decisions", _fake)
+    monkeypatch.setattr(adapter, "_post_systemone", _fake)
     result = adapter.choice(
         task_id="J01",
         input_id="doc-1",
@@ -158,22 +185,22 @@ def test_adapter_maps_choice_from_envelope(tmp_path, monkeypatch):
     assert result.ok
     assert result.result["label"] == "ADVANCED_PACKAGING"
     assert result.confidence == 0.91
-    assert result.raw.get("code") == 0
+    assert result.raw.get("model") == "jev-1.13-free"
 
 
-def test_adapter_soft_fails_on_nonzero_code(tmp_path, monkeypatch):
+def test_adapter_soft_fails_on_http_error(tmp_path, monkeypatch):
     settings = Settings(
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="test-key",
-        jev_base_url="https://www.jevai.org",
+        jev_base_url=DEFAULT_JEV_BASE_URL,
     )
     adapter = JevAdapter(settings)
 
     def _fake(**_kwargs):
-        raise RuntimeError("jev decisions code=401: unauthorized")
+        raise RuntimeError("jev systemone HTTP 401: unauthorized")
 
-    monkeypatch.setattr(adapter, "_post_decisions", _fake)
+    monkeypatch.setattr(adapter, "_post_systemone", _fake)
     result = adapter.choice(
         task_id="J01",
         input_id="x",
@@ -182,7 +209,7 @@ def test_adapter_soft_fails_on_nonzero_code(tmp_path, monkeypatch):
     )
     assert result.validation_status == "error"
     assert result.result is None
-    assert "code=401" in (result.error or "")
+    assert "401" in (result.error or "")
 
 
 def test_upsert_env_keys_preserves_other_lines(tmp_path, monkeypatch):

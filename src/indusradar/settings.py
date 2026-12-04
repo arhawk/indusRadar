@@ -35,14 +35,18 @@ class Settings(BaseSettings):
     # INDUSRADAR_ prefix for these fields; INDUSRADAR_JEV_* also accepted.
     jev_api_key: str = Field(
         default="",
-        validation_alias=AliasChoices("JEV_API_KEY", "INDUSRADAR_JEV_API_KEY"),
+        validation_alias=AliasChoices(
+            "JEV_API_KEY",
+            "INDUSRADAR_JEV_API_KEY",
+            "OPENCODE_API_KEY",
+        ),
     )
     jev_base_url: str = Field(
-        default="https://www.jevai.org",
+        default="https://opencode.ai/inference/systemone/v1/systemone",
         validation_alias=AliasChoices("JEV_BASE_URL", "INDUSRADAR_JEV_BASE_URL"),
     )
     jev_model: str = Field(
-        default="typesafe-ai/jev",
+        default="jev-1.13-free",
         validation_alias=AliasChoices("JEV_MODEL", "INDUSRADAR_JEV_MODEL"),
     )
 

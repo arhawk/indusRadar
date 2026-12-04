@@ -355,11 +355,11 @@ def configure_jev(
     api_key: str = typer.Option(
         None,
         "--api-key",
-        help="JEV_API_KEY value (omit to open .env / prompt)",
+        help="OpenCode console API key → JEV_API_KEY (omit to open .env / prompt)",
         hide_input=False,
     ),
-    base_url: str = typer.Option(None, "--base-url", help="Optional JEV_BASE_URL"),
-    model: str = typer.Option(None, "--model", help="Optional JEV_MODEL"),
+    base_url: str = typer.Option(None, "--base-url", help="Optional JEV_BASE_URL (SystemOne)"),
+    model: str = typer.Option(None, "--model", help="Optional JEV_MODEL (e.g. jev-1.13-free)"),
     open_file: bool = typer.Option(
         True,
         "--open/--no-open",
@@ -368,7 +368,7 @@ def configure_jev(
     prompt: bool = typer.Option(
         False,
         "--prompt",
-        help="Interactively prompt for JEV_API_KEY (hidden input)",
+        help="Interactively prompt for OpenCode console key → JEV_API_KEY (hidden)",
     ),
 ) -> None:
     """Write JEV_* keys into local .env (gitignored). Never prints the secret."""
@@ -389,12 +389,15 @@ def configure_jev(
     if not current[ENV_JEV_API_KEY]:
         console.print(
             "[yellow]JEV_API_KEY not set.[/yellow] "
+            "Paste your OpenCode console API key. "
             "Collect/metrics still work; Jev Choice/Score/Noul soft-fail until configured."
         )
 
     key = api_key
     if prompt or (key is None and sys.stdin.isatty() and not open_file):
-        key = getpass("Paste JEV_API_KEY (input hidden, empty keeps current): ").strip() or None
+        key = getpass(
+            "Paste OpenCode console key as JEV_API_KEY (hidden, empty keeps current): "
+        ).strip() or None
 
     updates: dict[str, str] = {}
     if key is not None:

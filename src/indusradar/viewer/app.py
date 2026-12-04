@@ -68,17 +68,17 @@ with st.expander(
             "JEV_API_KEY",
             value="",
             type="password",
-            help="Paste your Jev API key. Leave blank to keep the current value.",
+            help="Paste your OpenCode console API key. Leave blank to keep the current value.",
         )
         base_url = st.text_input(
             "JEV_BASE_URL",
             value=jev_env.get(ENV_JEV_BASE_URL) or DEFAULT_JEV_BASE_URL,
-            help="https://www.jevai.org (native Decisions POST /api/v1/decisions).",
+            help="OpenCode Zen SystemOne endpoint (…/systemone).",
         )
         model = st.text_input(
             "JEV_MODEL",
             value=jev_env.get(ENV_JEV_MODEL) or DEFAULT_JEV_MODEL,
-            help="Jev identifier, e.g. typesafe-ai/jev (https://www.jevai.org/docs).",
+            help="OpenCode Zen model id, e.g. jev-1.13-free.",
         )
         submitted = st.form_submit_button("Save to local .env")
         if submitted:
