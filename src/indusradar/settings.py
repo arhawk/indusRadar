@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,21 @@ class Settings(BaseSettings):
     market_data_api_key: str = ""
     news_api_key: str = ""
 
+    # Jev uses unprefixed JEV_* names (Zhao bootstrap ask). AliasChoices bypasses
+    # INDUSRADAR_ prefix for these fields; INDUSRADAR_JEV_* also accepted.
+    jev_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("JEV_API_KEY", "INDUSRADAR_JEV_API_KEY"),
+    )
+    jev_base_url: str = Field(
+        default="https://api.jev.ai",
+        validation_alias=AliasChoices("JEV_BASE_URL", "INDUSRADAR_JEV_BASE_URL"),
+    )
+    jev_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("JEV_MODEL", "INDUSRADAR_JEV_MODEL"),
+    )
+
     watchlist_path: str = str(REPO_ROOT / "config" / "watchlist.yaml")
     sources_path: str = str(REPO_ROOT / "config" / "sources.example.yaml")
 
@@ -37,7 +53,16 @@ class Settings(BaseSettings):
     def llm_configured(self) -> bool:
         return bool(self.llm_api_key.strip())
 
+    @property
+    def jev_configured(self) -> bool:
+        return bool(self.jev_api_key.strip())
+
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def clear_settings_cache() -> None:
+    """Drop cached settings after local ``.env`` edits (viewer / configure-jev)."""
+    get_settings.cache_clear()

@@ -11,6 +11,9 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
 # Set INDUSRADAR_LLM_API_KEY for DeepSeek (same idea as GNI’s GNI_LLM_*).
+# Set JEV_API_KEY for Jev structured judgment (optional; soft-fail if missing):
+#   indusradar configure-jev          # opens .env on Mac
+#   or Streamlit viewer → Settings · Jev API key
 ```
 
 ## Full flow
@@ -41,12 +44,14 @@ Viewer **Reports** tab lists files, previews Markdown, and offers Markdown / PDF
 | Phase | Status |
 |---|---|
 | 0 Skeleton / mock / doctor / viewer | Done |
+| 0b Master V1.0 Phase 0 docs + Jev adapter/env scaffold | Done (`docs/ARCHITECTURE.md`, `docs/phase0/`, `src/indusradar/jev/`) |
 | 1 Real collectors (yfinance, AKShare/BaoStock, FRED, RSS) | Done (verified live; AKShare often rate-limited → BaoStock) |
 | 1b Official SEC / FR-BIS / MIIT / BIS HTML | Done (live collect 2026-12-02; see source_health) |
 | 1c 北向收盘汇总 (East Money HSGT history + kamt) | Done (deal amt always; net only when API returns) |
 | 2 Metrics + DeepSeek events + quality gates | Done |
 | 3 Daily DOCX/Markdown | Done (template slots; missing ≠ LLM fill) |
 | 4 Weekly + cron hint | Done |
+| Master Phase 3 Jev J01–J10 | Not started (adapter stub only) |
 | P2 cninfo / CCGP / paid price DBs | Not started (testing/disabled) |
 
 ## Boundaries

@@ -1,3 +1,6 @@
+> Repo mirror of Zhao Leo’s master V1.0 (Project store: `docs/architecture-master-v1.md`).
+> Phase 0 docs: `docs/phase0/`.
+
 # indusRadar 投研系统技术架构与开发实施总纲
 
 **版本：V1.0**  

@@ -29,8 +29,17 @@ if _missing:
         "Reinstall with: pip install -e '.[dev]' and restart the viewer."
     )
 from indusradar.db.session import get_session, init_db
+from indusradar.jev.env_file import (
+    DEFAULT_JEV_BASE_URL,
+    ENV_JEV_API_KEY,
+    ENV_JEV_BASE_URL,
+    ENV_JEV_MODEL,
+    open_env_in_editor,
+    read_jev_env,
+    upsert_env_keys,
+)
 from indusradar.reports.pdf import PdfError, discover_reports, ensure_pdf
-from indusradar.settings import REPO_ROOT, get_settings
+from indusradar.settings import REPO_ROOT, clear_settings_cache, get_settings
 from indusradar.viewer.market_core_panel import render_section2_market_core
 
 st.set_page_config(page_title=BRAND, layout="wide")
@@ -38,6 +47,57 @@ st.title(BRAND)
 st.caption(f"Local research assistant · v{__version__} · Reports")
 
 settings = get_settings()
+jev_env = read_jev_env()
+jev_ready = bool(jev_env[ENV_JEV_API_KEY] or settings.jev_configured)
+
+with st.expander(
+    "Settings · Jev API key (.env)",
+    expanded=not jev_ready,
+):
+    if jev_ready:
+        st.success("JEV_API_KEY is set locally (value never shown).")
+    else:
+        st.warning(
+            "JEV_API_KEY not configured. Collect / metrics still work; "
+            "Jev Choice / Score / Noul soft-fail until you paste a key. "
+            "Never commit `.env`."
+        )
+    with st.form("jev_env_form"):
+        api_key = st.text_input(
+            "JEV_API_KEY",
+            value="",
+            type="password",
+            help="Paste your Jev API key. Leave blank to keep the current value.",
+        )
+        base_url = st.text_input(
+            "JEV_BASE_URL",
+            value=jev_env.get(ENV_JEV_BASE_URL) or DEFAULT_JEV_BASE_URL,
+            help="Placeholder until the real Jev install URL is confirmed.",
+        )
+        model = st.text_input(
+            "JEV_MODEL",
+            value=jev_env.get(ENV_JEV_MODEL) or "",
+            help="Optional model id (leave empty if unknown).",
+        )
+        submitted = st.form_submit_button("Save to local .env")
+        if submitted:
+            updates: dict[str, str] = {
+                ENV_JEV_BASE_URL: (base_url or DEFAULT_JEV_BASE_URL).strip(),
+                ENV_JEV_MODEL: (model or "").strip(),
+            }
+            if api_key.strip():
+                updates[ENV_JEV_API_KEY] = api_key.strip()
+            path = upsert_env_keys(updates)
+            clear_settings_cache()
+            st.success(f"Wrote {', '.join(updates)} → `{path}` (gitignored).")
+            st.rerun()
+    if st.button("Open .env in editor (Mac)"):
+        ok, msg = open_env_in_editor()
+        if ok:
+            st.info(msg)
+        else:
+            st.error(msg)
+
 init_db(settings)
 
 output_root = REPO_ROOT / "output"

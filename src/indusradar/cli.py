@@ -169,11 +169,88 @@ def cron_hint() -> None:
     console.print(CRON_HINT)
 
 
+@app.command("configure-jev")
+def configure_jev(
+    api_key: str = typer.Option(
+        None,
+        "--api-key",
+        help="JEV_API_KEY value (omit to open .env / prompt)",
+        hide_input=False,
+    ),
+    base_url: str = typer.Option(None, "--base-url", help="Optional JEV_BASE_URL"),
+    model: str = typer.Option(None, "--model", help="Optional JEV_MODEL"),
+    open_file: bool = typer.Option(
+        True,
+        "--open/--no-open",
+        help="On Mac/Linux, open .env in the default editor after write",
+    ),
+    prompt: bool = typer.Option(
+        False,
+        "--prompt",
+        help="Interactively prompt for JEV_API_KEY (hidden input)",
+    ),
+) -> None:
+    """Write JEV_* keys into local .env (gitignored). Never prints the secret."""
+    from getpass import getpass
+
+    from indusradar.jev.env_file import (
+        DEFAULT_JEV_BASE_URL,
+        ENV_JEV_API_KEY,
+        ENV_JEV_BASE_URL,
+        ENV_JEV_MODEL,
+        open_env_in_editor,
+        read_jev_env,
+        upsert_env_keys,
+    )
+    from indusradar.settings import clear_settings_cache
+
+    current = read_jev_env()
+    if not current[ENV_JEV_API_KEY]:
+        console.print(
+            "[yellow]JEV_API_KEY not set.[/yellow] "
+            "Collect/metrics still work; Jev Choice/Score/Noul soft-fail until configured."
+        )
+
+    key = api_key
+    if prompt or (key is None and sys.stdin.isatty() and not open_file):
+        key = getpass("Paste JEV_API_KEY (input hidden, empty keeps current): ").strip() or None
+
+    updates: dict[str, str] = {}
+    if key is not None:
+        updates[ENV_JEV_API_KEY] = key.strip()
+    if base_url is not None:
+        updates[ENV_JEV_BASE_URL] = base_url.strip() or DEFAULT_JEV_BASE_URL
+    if model is not None:
+        updates[ENV_JEV_MODEL] = model.strip()
+
+    if updates:
+        path = upsert_env_keys(updates)
+        clear_settings_cache()
+        console.print(f"[green]Updated[/green] {path} keys: {', '.join(updates)}")
+        if ENV_JEV_API_KEY in updates:
+            console.print("JEV_API_KEY: set" if updates[ENV_JEV_API_KEY] else "JEV_API_KEY: cleared")
+    else:
+        console.print(
+            f"No key changes. Edit `{REPO_ROOT / '.env'}` and set `{ENV_JEV_API_KEY}=...` "
+            f"(current: {'set' if current[ENV_JEV_API_KEY] else 'missing'})."
+        )
+
+    if open_file:
+        ok, msg = open_env_in_editor()
+        console.print(msg if ok else f"[red]{msg}[/red]")
+
+
 @app.command()
 def viewer(
     port: int = typer.Option(8501, help="Streamlit port"),
 ) -> None:
     """Launch the tiny local Streamlit viewer."""
+    settings = get_settings()
+    if not settings.jev_configured:
+        console.print(
+            "[yellow]JEV_API_KEY not configured.[/yellow] "
+            "Use the viewer Settings expander, or run: indusradar configure-jev"
+        )
     app_path = Path(__file__).resolve().parent / "viewer" / "app.py"
     cmd = [
         sys.executable,

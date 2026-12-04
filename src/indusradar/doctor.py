@@ -75,6 +75,20 @@ def run_doctor(settings: Settings | None = None) -> DoctorReport:
         )
     checks.append(DoctorCheck(name="llm", ok=llm_ok, detail=detail))
 
+    # Jev missing key must NOT fail doctor / collect / metrics (master §18.15).
+    if settings.jev_configured:
+        jev_detail = (
+            f"base_url={settings.jev_base_url} "
+            f"model={settings.jev_model or '(unset)'} key=set"
+        )
+    else:
+        jev_detail = (
+            "JEV_API_KEY not configured — set in .env "
+            "(viewer Settings or `indusradar configure-jev`); "
+            "collect/metrics still OK"
+        )
+    checks.append(DoctorCheck(name="jev", ok=True, detail=jev_detail))
+
     checks.append(
         DoctorCheck(
             name="version",

@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_doctor_ok_without_llm_key(tmp_path, monkeypatch):
     monkeypatch.chdir(ROOT)
+    monkeypatch.delenv("JEV_API_KEY", raising=False)
+    monkeypatch.delenv("INDUSRADAR_JEV_API_KEY", raising=False)
     db = tmp_path / "doctor.db"
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{db}",
@@ -15,6 +17,7 @@ def test_doctor_ok_without_llm_key(tmp_path, monkeypatch):
         sources_path=str(ROOT / "config" / "sources.example.yaml"),
         llm_api_key="",
         llm_provider="deepseek",
+        jev_api_key="",
     )
     report = run_doctor(settings)
     assert report.ok
@@ -24,3 +27,5 @@ def test_doctor_ok_without_llm_key(tmp_path, monkeypatch):
     assert "key=" in names["llm"].detail
     # never leak a fake secret if somehow set empty-looking
     assert "sk-" not in names["llm"].detail
+    assert names["jev"].ok
+    assert "JEV_API_KEY not configured" in names["jev"].detail
