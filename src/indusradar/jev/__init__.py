@@ -1,7 +1,6 @@
-"""Jev structured-judgment layer (Phase 0 scaffold).
+"""Jev structured-judgment layer (Phase 3 registry J01–J10).
 
-Business code must call through ``JevAdapter`` only — never raw HTTP details.
-J01–J10 task registry lands in a later phase; this package ships adapter stubs.
+Business code must call through ``JevAdapter`` / ``run_task`` only.
 """
 
 from indusradar.jev.adapter import (
@@ -18,6 +17,8 @@ from indusradar.jev.env_file import (
     read_jev_env,
     upsert_env_keys,
 )
+from indusradar.jev.registry import get_task, list_tasks, run_task
+from indusradar.jev.tasks import JevTaskDefinition, JevTaskId
 
 __all__ = [
     "ENV_JEV_API_KEY",
@@ -26,8 +27,13 @@ __all__ = [
     "JevAdapter",
     "JevCallResult",
     "JevNotConfiguredError",
+    "JevTaskDefinition",
+    "JevTaskId",
     "JevTaskKind",
+    "get_task",
+    "list_tasks",
     "open_env_in_editor",
     "read_jev_env",
+    "run_task",
     "upsert_env_keys",
 ]

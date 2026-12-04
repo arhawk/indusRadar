@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "task_id",
+    "task_version",
+    "input_id",
+    "result",
+    "validation_status"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "task_version": {
+      "type": "string"
+    },
+    "input_id": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "unknown_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "validation_status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "unknown",
+        "error",
+        "not_configured",
+        "PENDING_REVIEW"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "risk_score",
+        "probability_score",
+        "impact_score"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "risk_score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 10
+        },
+        "probability_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "impact_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "scope_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "duration_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reversibility_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "score_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

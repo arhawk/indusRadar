@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "task_id",
+    "task_version",
+    "input_id",
+    "result",
+    "validation_status"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "task_version": {
+      "type": "string"
+    },
+    "input_id": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "unknown_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "validation_status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "unknown",
+        "error",
+        "not_configured",
+        "PENDING_REVIEW"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "impact_direction",
+        "time_horizon",
+        "direct_or_indirect"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "target_company": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "industry_segment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "impact_direction": {
+          "type": "string"
+        },
+        "impact_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time_horizon": {
+          "type": "string"
+        },
+        "direct_or_indirect": {
+          "type": "string"
+        },
+        "evidence_spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

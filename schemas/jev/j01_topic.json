@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "task_id",
+    "task_version",
+    "input_id",
+    "result",
+    "validation_status"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "task_id": {
+      "type": "string"
+    },
+    "task_version": {
+      "type": "string"
+    },
+    "input_id": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "unknown_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "validation_status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "unknown",
+        "error",
+        "not_configured",
+        "PENDING_REVIEW"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "primary_topic",
+        "secondary_topics"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "primary_topic": {
+          "type": "string"
+        },
+        "secondary_topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "classification_confidence": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "evidence_spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "unknown_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}
