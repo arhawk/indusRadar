@@ -259,7 +259,9 @@ def _fmt_lines(val: Any, indent: int = 0) -> list[str]:
         for k, v in val.items():
             if str(k).startswith("_"):
                 continue
-            if isinstance(v, (dict, list)):
+            if isinstance(v, dict) and "display" in v and "status" in v:
+                lines.append(f"{pad}- **{k}**：{_fmt(v)}")
+            elif isinstance(v, (dict, list)):
                 lines.append(f"{pad}- **{k}**")
                 lines.extend(_fmt_lines(v, indent + 1))
             else:
@@ -273,4 +275,7 @@ def _fmt(val: Any) -> str:
         return "暂无可靠公开数据"
     if isinstance(val, str):
         return val
+    # Compact NOT_AVAILABLE / evidence-slot dicts in markdown/docx
+    if isinstance(val, dict) and "display" in val and "status" in val:
+        return str(val.get("display") or val.get("status"))
     return json.dumps(val, ensure_ascii=False, indent=2)

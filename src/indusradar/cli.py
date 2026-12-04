@@ -188,23 +188,38 @@ def build_events_cmd(
 
 @app.command("generate-daily")
 def generate_daily(
-    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD (historical regenerate OK)"),
     no_llm: bool = typer.Option(False, "--no-llm", help="Deterministic draft only"),
+    rebuild_events: bool = typer.Option(
+        True,
+        "--rebuild-events/--no-rebuild-events",
+        help="Rebuild event library from stored docs before report",
+    ),
 ) -> None:
-    """Generate daily Markdown + DOCX under output/daily/."""
+    """Generate / regenerate daily Markdown + DOCX under output/daily/ (no collect)."""
+    from indusradar.event_library import build_events_from_documents
+
     settings = get_settings()
     day = _parse_day(trade_date)
     init_db(settings)
     with get_session(settings) as session:
-        # ensure metrics exist
         compute_daily_metrics(session, day)
+        if rebuild_events:
+            try:
+                build_events_from_documents(
+                    session, day, settings=settings, run_gpt=not no_llm
+                )
+            except Exception as exc:  # noqa: BLE001
+                console.print(f"[yellow]build-events soft-fail:[/yellow] {exc}"[:200])
         report = build_daily_report(session, day, settings=settings, use_llm=not no_llm)
         md, docx = write_daily_artifacts(report, REPO_ROOT / "output" / "daily")
     console.print(f"[green]{BRAND}[/green] daily {report.report_id}")
     console.print(f"  md:   {md}")
     console.print(f"  docx: {docx}")
     if report.missing_fields:
-        console.print(f"  missing: {', '.join(report.missing_fields)}")
+        console.print(f"  missing: {', '.join(report.missing_fields[:12])}")
+        if len(report.missing_fields) > 12:
+            console.print(f"  … +{len(report.missing_fields) - 12} more")
 
 
 @app.command("generate-weekly")
@@ -226,12 +241,21 @@ def generate_weekly(
 
 @app.command("run-daily")
 def run_daily(
-    trade_date: str = typer.Option(None, "--date"),
+    trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
     no_llm: bool = typer.Option(False, "--no-llm"),
+    no_collect: bool = typer.Option(
+        False, "--no-collect", help="Skip collect; regenerate from stored data"
+    ),
+    no_events: bool = typer.Option(False, "--no-events", help="Skip event-library rebuild"),
 ) -> None:
-    """Full daily pipeline: collect → metrics → events → report."""
+    """Full daily pipeline: collect → metrics → build-events → report."""
     day = _parse_day(trade_date)
-    result = run_daily_pipeline(day, use_llm=not no_llm)
+    result = run_daily_pipeline(
+        day,
+        use_llm=not no_llm,
+        collect=not no_collect,
+        rebuild_events=not no_events,
+    )
     console.print(result)
 
 
