@@ -199,11 +199,14 @@ def generate_daily(
     """Generate / regenerate daily Markdown + DOCX under output/daily/ (no collect)."""
     from indusradar.event_library import build_events_from_documents
 
+    from indusradar.industry_hard import compute_industry_hard
+
     settings = get_settings()
     day = _parse_day(trade_date)
     init_db(settings)
     with get_session(settings) as session:
         compute_daily_metrics(session, day)
+        compute_industry_hard(session, day)
         if rebuild_events:
             try:
                 build_events_from_documents(

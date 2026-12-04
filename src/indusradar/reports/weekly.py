@@ -165,7 +165,9 @@ def build_weekly_report(
         session, week_id, event_rows, settings=settings, use_llm=use_llm
     )
     history = event_week_history(event_rows)
-    segments = segment_sections(session, event_rows, week_move_lines)
+    segments = segment_sections(
+        session, event_rows, week_move_lines, week_start=start, week_end=end
+    )
 
     # Track hard NOT_AVAILABLE for transparency
     for seg_name, slots in segments.items():

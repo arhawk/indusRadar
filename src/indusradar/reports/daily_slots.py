@@ -7,12 +7,21 @@ Event-backed slots cite evidence; never invent prices, amounts, or 0–10 risk s
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from indusradar.db.models import EventEvidenceRow, EventRow, GptAnalysisRow
+from indusradar.industry_hard import (
+    FIELD_HBM3E,
+    FIELD_OPTICAL_800G,
+    FIELD_TENDER_AMOUNT,
+    FIELD_UTILIZATION,
+    hard_field_slot,
+    tender_amount_slot,
+)
 from indusradar.quality import allow_as_fact
 from indusradar.reports.status import (
     MISSING_SOFT,
@@ -111,16 +120,38 @@ def format_event_hits(session: Session, rows: list[EventRow]) -> str:
     return "；".join(parts)
 
 
-def industry_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:
-    """§3 industry slots — hard numbers NOT_AVAILABLE; narrative from event library."""
+def industry_section(
+    session: Session,
+    rows: list[EventRow],
+    *,
+    as_of: date | None = None,
+) -> dict[str, Any]:
+    """§3 industry slots — hard numbers from industry_hard; else NOT_AVAILABLE."""
+    day = as_of or date.today()
     cut_hits = pick_event_rows(
         rows,
         keywords=("砍单", "延期", "cut order", "delay", "取消订单"),
         event_types={"CUT_ORDER", "DELAY"},
     )
+    tender = tender_amount_slot(
+        session,
+        start=day - timedelta(days=7),
+        end=day,
+        field_id=FIELD_TENDER_AMOUNT,
+    )
+    util_slot = hard_field_slot(session, FIELD_UTILIZATION, as_of=day)
+    # Utilization hard % stays NOT_AVAILABLE; keep event clues as separate narrative.
+    util_events = format_event_hits(
+        session,
+        pick_event_rows(
+            rows,
+            topics={"HBM", "ADVANCED_PACKAGING", "hbm_packaging"},
+            keywords=("封测", "稼动率", "cowos", "hbm", "先进封装"),
+        ),
+    )
     return {
         "光模块": {
-            "800G最新报价变动": hard_unavailable("optical_800g_quote"),
+            "800G最新报价变动": hard_field_slot(session, FIELD_OPTICAL_800G, as_of=day),
             "1.6T订单传闻/实锤": format_event_hits(
                 session,
                 pick_event_rows(
@@ -146,15 +177,9 @@ def industry_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:
             ),
         },
         "HBM/存储": {
-            "HBM3E现货价格波动": hard_unavailable("hbm3e_spot_price"),
-            "封测稼动率传闻": format_event_hits(
-                session,
-                pick_event_rows(
-                    rows,
-                    topics={"HBM", "ADVANCED_PACKAGING", "hbm_packaging"},
-                    keywords=("封测", "稼动率", "cowos", "hbm", "先进封装"),
-                ),
-            ),
+            "HBM3E现货价格波动": hard_field_slot(session, FIELD_HBM3E, as_of=day),
+            "封测稼动率": util_slot,
+            "封测稼动率传闻": util_events,
             "国内新产能进度": format_event_hits(
                 session,
                 pick_event_rows(
@@ -175,7 +200,7 @@ def industry_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:
                     event_types={"EXPORT_RESTRICTION", "REGULATION"},
                 ),
             ),
-            "国产设备招标落地金额": hard_unavailable("domestic_equipment_tender_amount"),
+            "国产设备招标落地金额": tender,
             "新凯来/同类设备行业消息": format_event_hits(
                 session,
                 pick_event_rows(
@@ -207,7 +232,7 @@ def industry_section(session: Session, rows: list[EventRow]) -> dict[str, Any]:
         },
         "_hard_fields_policy": (
             "报价/金额/稼动率等硬核数字仅来自结构化采集；缺失一律 NOT_AVAILABLE，"
-            "不得用 Jev/GPT 填数。"
+            "不得用 Jev/GPT 填数。招标落地金额来自 CCGP 中标/成交公告解析汇总。"
         ),
     }
 

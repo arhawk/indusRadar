@@ -345,3 +345,47 @@ class ThesisReviewRow(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     event_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class IndustryHardObservationRow(Base):
+    """Structured industry hard-data rows (architecture master §6.3).
+
+    Prices, tender amounts, utilization — never invent values. Use data_status
+    NOT_AVAILABLE when no public source yields a verifiable number.
+    """
+
+    __tablename__ = "industry_hard_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "field_id",
+            "observation_date",
+            "source_id",
+            "record_key",
+            name="uq_industry_hard",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    field_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # optical_800g_quote | hbm3e_spot_price | domestic_equipment_tender_amount |
+    # packaging_utilization | …
+    observation_date: Mapped[date] = mapped_column(Date, nullable=False)
+    product_spec: Mapped[str | None] = mapped_column(String(256))
+    value: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str | None] = mapped_column(String(16))
+    unit: Mapped[str | None] = mapped_column(String(64))
+    amount_type: Mapped[str | None] = mapped_column(String(32))
+    # award | budget | contract | quote | utilization | status_only
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    # available | partial | NOT_AVAILABLE | MISSING
+    quote_quality: Mapped[str | None] = mapped_column(String(32))
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(1024))
+    source_name: Mapped[str | None] = mapped_column(String(256))
+    record_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    evidence_grade: Mapped[str | None] = mapped_column(String(8))
+    title: Mapped[str | None] = mapped_column(String(512))
+    notes: Mapped[str | None] = mapped_column(Text)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
