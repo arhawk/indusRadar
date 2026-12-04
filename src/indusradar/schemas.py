@@ -131,6 +131,30 @@ class Event(BaseModel):
     open_questions: list[str] = Field(default_factory=list)
 
 
+class IndustryHardObservation(BaseModel):
+    """One verifiable industry hard-data point (or an honest NOT_AVAILABLE row)."""
+
+    field_id: str
+    observation_date: date
+    product_spec: str | None = None
+    value: float | None = None
+    currency: str | None = None
+    unit: str | None = None
+    amount_type: str | None = None
+    data_status: str  # available | partial | NOT_AVAILABLE | MISSING
+    quote_quality: str | None = None
+    source_id: str
+    source_url: str | None = None
+    source_name: str | None = None
+    record_key: str
+    evidence_grade: str | None = None
+    title: str | None = None
+    notes: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    fetched_at: datetime
+    is_mock: bool = False
+
+
 class DailyReport(BaseModel):
     report_id: str
     trade_date: date

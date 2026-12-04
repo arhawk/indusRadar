@@ -1,4 +1,8 @@
-"""China Government Procurement (CCGP) tender list adapter — soft-fail HTML parse."""
+"""China Government Procurement (CCGP) tender list adapter — soft-fail HTML parse.
+
+List search stays captcha-free. Award notices optionally fetch detail HTML to
+extract labeled 中标/成交金额 into raw_metadata (no invented numbers).
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,11 @@ from indusradar.collectors.base import Collector
 from indusradar.collectors.documents import DOC_TYPE_TENDER, DocumentAdapter
 from indusradar.collectors.health import SourceHealth
 from indusradar.config_loader import WatchlistConfig
+from indusradar.industry_hard import (
+    html_to_plain,
+    is_award_notice_title,
+    parse_cny_amount,
+)
 from indusradar.schemas import NewsDocument
 
 SEARCH_URL = "https://search.ccgp.gov.cn/bxsearch"
@@ -22,14 +31,24 @@ UA = "indusRadar/0.1 (+local-research; contact: local)"
 
 # Semiconductor / compute related search terms (public procurement cues).
 DEFAULT_KEYWORDS = ("半导体", "光模块", "服务器", "GPU", "算力")
+# Cap detail fetches per collect run (polite; soft-fail individually).
+DEFAULT_DETAIL_LIMIT = 25
 
 
 class TenderCcgpCollector(Collector[NewsDocument], DocumentAdapter):
     source_id = "ccgp_tenders"
     document_type = DOC_TYPE_TENDER
 
-    def __init__(self, keywords: tuple[str, ...] | None = None) -> None:
+    def __init__(
+        self,
+        keywords: tuple[str, ...] | None = None,
+        *,
+        fetch_award_details: bool = True,
+        detail_limit: int = DEFAULT_DETAIL_LIMIT,
+    ) -> None:
         self.keywords = keywords or DEFAULT_KEYWORDS
+        self.fetch_award_details = fetch_award_details
+        self.detail_limit = detail_limit
         self.last_health: list[SourceHealth] = []
 
     def collect(self, start: date, end: date, config: WatchlistConfig) -> list[NewsDocument]:
@@ -61,16 +80,25 @@ class TenderCcgpCollector(Collector[NewsDocument], DocumentAdapter):
                                 checked_at=fetched,
                             )
                         )
-            # Deduplicate URLs within this collector before returning.
-            seen: set[str] = set()
-            uniq: list[NewsDocument] = []
-            for d in out:
-                if d.url in seen:
-                    continue
-                seen.add(d.url)
-                uniq.append(d)
-            out = uniq
+                # Deduplicate URLs within this collector before detail fetch.
+                seen: set[str] = set()
+                uniq: list[NewsDocument] = []
+                for d in out:
+                    if d.url in seen:
+                        continue
+                    seen.add(d.url)
+                    uniq.append(d)
+                out = uniq
+                if self.fetch_award_details:
+                    enriched, detail_h = _enrich_award_amounts(
+                        client, out, fetched, limit=self.detail_limit
+                    )
+                    out = enriched
+                    health.append(detail_h)
             ok_any = any(h.ok for h in health)
+            amount_n = sum(
+                1 for d in out if (d.raw_metadata or {}).get("amount_cny") is not None
+            )
             health.insert(
                 0,
                 SourceHealth(
@@ -78,8 +106,21 @@ class TenderCcgpCollector(Collector[NewsDocument], DocumentAdapter):
                     ok=ok_any,
                     item_count=len(out),
                     checked_at=fetched,
-                    error=None if ok_any else "all CCGP keyword searches failed",
+                    error=(
+                        None
+                        if ok_any
+                        else "all CCGP keyword searches failed"
+                    ),
                 ),
+            )
+            health.append(
+                SourceHealth(
+                    source_id="ccgp_tenders:amounts",
+                    ok=amount_n > 0 or not self.fetch_award_details,
+                    item_count=amount_n,
+                    checked_at=fetched,
+                    error=None if amount_n > 0 else "no award amounts parsed from details",
+                )
             )
         except Exception as exc:  # noqa: BLE001
             health = [
@@ -169,6 +210,68 @@ def _search_keyword(
         http_status=resp.status_code,
         latest_published_at=latest,
         checked_at=fetched,
+    )
+
+
+def _enrich_award_amounts(
+    client: httpx.Client,
+    docs: list[NewsDocument],
+    fetched: datetime,
+    *,
+    limit: int,
+) -> tuple[list[NewsDocument], SourceHealth]:
+    """Fetch award-notice detail pages and attach parsed CNY amounts."""
+    fetched_n = 0
+    parsed_n = 0
+    errors = 0
+    for doc in docs:
+        if fetched_n >= limit:
+            break
+        if not is_award_notice_title(doc.title):
+            continue
+        fetched_n += 1
+        try:
+            resp = client.get(doc.url)
+            resp.raise_for_status()
+            plain = html_to_plain(resp.text)
+            parsed = parse_cny_amount(plain)
+            doc.content = plain[:8000] if plain else doc.content
+            meta = dict(doc.raw_metadata or {})
+            meta["detail_fetched"] = True
+            meta["detail_http_status"] = resp.status_code
+            if parsed and parsed.get("amount_type") in {"award", "contract"}:
+                meta.update(
+                    {
+                        "amount_cny": parsed["amount_cny"],
+                        "amount_raw": parsed["amount_raw"],
+                        "unit_raw": parsed["unit_raw"],
+                        "label": parsed["label"],
+                        "amount_type": parsed["amount_type"],
+                    }
+                )
+                doc.summary = (
+                    f"{doc.summary or ''}; {parsed['label']}="
+                    f"{parsed['amount_raw']}{parsed['unit_raw']}"
+                ).strip("; ")
+                parsed_n += 1
+            else:
+                meta["amount_parse"] = "no_labeled_award_amount"
+            doc.raw_metadata = meta
+        except Exception as exc:  # noqa: BLE001 — soft-fail per notice
+            errors += 1
+            meta = dict(doc.raw_metadata or {})
+            meta["detail_error"] = str(exc)[:200]
+            doc.raw_metadata = meta
+    return docs, SourceHealth(
+        source_id="ccgp_tenders:detail",
+        ok=parsed_n > 0 or fetched_n == 0,
+        item_count=parsed_n,
+        checked_at=fetched,
+        error=(
+            None
+            if errors == 0
+            else f"detail_fetch_errors={errors}; parsed={parsed_n}/{fetched_n}"
+        ),
     )
 
 

@@ -518,4 +518,5 @@ sources:
     coverage: ["政府采购", "招标", "中标"]
     notes: >-
       Phase 2 tender adapter. Keyword search HTML parse; soft-fail per keyword.
-      Does not invent tender amounts.
+      Award notices optionally fetch detail pages to parse labeled 中标/成交金额
+      into raw_metadata (budget/candidates excluded from落地 sums).

@@ -195,7 +195,7 @@ def build_outline(
     entity_names = [e.name for e in watchlist.entities if e.enabled]
     investor_notes = [n.get("text") or n.get("id") for n in (watchlist.investor_notes or [])]
 
-    industry = industry_section(session, event_rows)
+    industry = industry_section(session, event_rows, as_of=trade_date)
     portfolio = portfolio_section(
         session,
         event_rows,

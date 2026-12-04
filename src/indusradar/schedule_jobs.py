@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from indusradar.collectors.pipeline import run_collect
 from indusradar.db.session import get_session, init_db
 from indusradar.event_library import build_events_from_documents
+from indusradar.industry_hard import compute_industry_hard
 from indusradar.metrics import compute_daily_metrics
 from indusradar.reports.daily import build_daily_report
 from indusradar.reports.render import write_daily_artifacts, write_weekly_artifacts
@@ -44,6 +45,7 @@ def run_daily_pipeline(
     init_db(settings)
     with get_session(settings) as session:
         n_metrics = compute_daily_metrics(session, day)
+        industry_hard = compute_industry_hard(session, day)
 
         event_build = None
         event_error = None
@@ -66,6 +68,7 @@ def run_daily_pipeline(
     result: dict = {
         "trade_date": day.isoformat(),
         "metrics_written": n_metrics,
+        "industry_hard": industry_hard,
         "report_id": report.report_id,
         "markdown": str(md),
         "docx": str(docx),

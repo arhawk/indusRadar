@@ -8,6 +8,14 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from indusradar.db.models import EventRow
+from indusradar.industry_hard import (
+    FIELD_HBM3E,
+    FIELD_OPTICAL_800G,
+    FIELD_TENDER_AMOUNT,
+    FIELD_UTILIZATION,
+    hard_field_slot,
+    tender_amount_slot,
+)
 from indusradar.reports.daily_slots import format_event_hits, pick_event_rows
 from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
 
@@ -54,7 +62,14 @@ def event_week_history(rows: list[EventRow]) -> list[dict[str, Any]]:
     return out
 
 
-def segment_sections(session: Session, rows: list[EventRow], week_moves: list[str]) -> dict[str, Any]:
+def segment_sections(
+    session: Session,
+    rows: list[EventRow],
+    week_moves: list[str],
+    *,
+    week_start: date | None = None,
+    week_end: date | None = None,
+) -> dict[str, Any]:
     """Master §8.2–§8.6 segment weekly slots."""
 
     def moves_for(*symbols: str) -> str:
@@ -66,9 +81,17 @@ def segment_sections(session: Session, rows: list[EventRow], week_moves: list[st
         keywords=("砍单", "延期", "cut", "delay"),
         event_types={"CUT_ORDER", "DELAY"},
     )
+    # Weekly tender window; fall back to last 7 days if week bounds unknown.
+    end = week_end or date.today()
+    start = week_start or date.fromordinal(end.toordinal() - 6)
+    tender = tender_amount_slot(
+        session, start=start, end=end, field_id=FIELD_TENDER_AMOUNT
+    )
     return {
         "光模块&光芯片": {
-            "800G/1.6T周度报价变化": hard_na("optical_weekly_quote"),
+            "800G/1.6T周度报价变化": hard_field_slot(
+                session, FIELD_OPTICAL_800G, as_of=end
+            ),
             "头部厂商长协落地情况": format_event_hits(
                 session,
                 pick_event_rows(
@@ -100,8 +123,10 @@ def segment_sections(session: Session, rows: list[EventRow], week_moves: list[st
             "相关公开标的周涨跌": moves_for("300308", "300502", "002281", "cn_optical_module"),
         },
         "HBM&先进封测": {
-            "本周HBM价格环比": hard_na("hbm_weekly_price_change"),
-            "国内封测厂稼动率变化": hard_na("packaging_utilization"),
+            "本周HBM价格环比": hard_field_slot(session, FIELD_HBM3E, as_of=end),
+            "国内封测厂稼动率变化": hard_field_slot(
+                session, FIELD_UTILIZATION, as_of=end
+            ),
             "新产能落地进度": format_event_hits(
                 session,
                 pick_event_rows(
@@ -121,7 +146,7 @@ def segment_sections(session: Session, rows: list[EventRow], week_moves: list[st
             ),
         },
         "半导体设备": {
-            "本周设备招标金额": hard_na("equipment_tender_amount"),
+            "本周设备招标金额": tender,
             "国产替代导入比例变化": hard_na("equipment_localization_ratio"),
             "海外管制新增条款": format_event_hits(
                 session,
