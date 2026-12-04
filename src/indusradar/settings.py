@@ -38,11 +38,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("JEV_API_KEY", "INDUSRADAR_JEV_API_KEY"),
     )
     jev_base_url: str = Field(
-        default="https://api.typesafe.ai",
+        default="https://www.jevai.org",
         validation_alias=AliasChoices("JEV_BASE_URL", "INDUSRADAR_JEV_BASE_URL"),
     )
     jev_model: str = Field(
-        default="jev-latest",
+        default="typesafe-ai/jev",
         validation_alias=AliasChoices("JEV_MODEL", "INDUSRADAR_JEV_MODEL"),
     )
 
