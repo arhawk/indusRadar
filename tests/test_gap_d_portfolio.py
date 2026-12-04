@@ -233,7 +233,7 @@ def test_daily_section4_portfolio_gap_d(tmp_path, monkeypatch):
             )
         )
         report = build_daily_report(session, day, settings=settings, use_llm=False)
-        assert report.prompt_version == "daily_outline_v7"
+        assert report.prompt_version == "daily_outline_v8"
         port = report.sections["4_一级组合标的当日跟踪"]
         assert isinstance(port["当日配置判断"], dict)
         assert port["当日配置判断"]["research_only"] is True

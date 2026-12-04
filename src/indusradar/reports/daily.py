@@ -42,7 +42,7 @@ from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
 from indusradar.settings import Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v7"
+PROMPT_VERSION = "daily_outline_v8"
 MISSING = MISSING_SOFT  # backward-compatible alias for soft slots
 
 # Word-template chapter order (日报部分) — master §17 maps to these keys
@@ -110,6 +110,7 @@ def build_daily_report(
         outline["6_明日重点催化与观察清单"] = soft["catalysts"]
     if soft.get("geo_notes"):
         risk = outline["5_地缘风险当日观察"]
+        # Gap E: soft LLM may only fill empty 说明 — never touch rule score slots
         if isinstance(risk, dict) and not risk.get("说明"):
             risk["说明"] = soft["geo_notes"]
     if soft.get("primary_signals") and isinstance(soft["primary_signals"], dict):
@@ -231,7 +232,13 @@ def build_outline(
         period_new=period_new,
         ongoing=ongoing,
     )
-    risk = risk_section(session, event_rows)
+    risk = risk_section(
+        session,
+        event_rows,
+        as_of=trade_date,
+        settings=settings,
+        use_llm=run_gpt_depth,
+    )
     catalysts = catalysts_from_events(event_rows)
 
     # Gap C: selective GPT depth for high E/I window events → §1 conclusions
@@ -300,6 +307,8 @@ def build_outline(
                 f"{NO_EVIDENCE_JUDGMENT}/{NOT_AVAILABLE_ZH}。"
                 "一级组合信号须可追溯；订单/客户/产能无证据→NOT_AVAILABLE；"
                 "portfolio_status 仅研究向 HOLD/WATCH，不自动交易。"
+                "§5 四类风险：Python 规则分（risk_rules_v1）+ Jev 分类；"
+                "无证据/宏观点不足→NOT_AVAILABLE；GPT 只解释不改分。"
                 "Jev/GPT 不修改行情原始数据。"
             ),
         },
@@ -371,7 +380,10 @@ def _soft_fallback(outline: dict[str, Any]) -> dict[str, Any]:
             "观察美股算力相关标的是否延续当日涨跌方向（价格观察，非投资建议）",
             "补齐产业硬核字段的公开来源（若仍无则保持 NOT_AVAILABLE）",
         ],
-        "geo_notes": "无统一量化模型；下列仅为待核实线索，不输出0–10伪精确分数。",
+        "geo_notes": (
+            "风险分由 Python 规则评分（有证据才出 0–10）；"
+            "软性说明仅补充上下文，不得改写 score。"
+        ),
         "primary_signals": {},
     }
 
@@ -396,7 +408,7 @@ def _llm_soft_fields(
             "不得编造或改写任何价格/涨跌幅/宏观数值",
             "产业硬核无证据则写 NOT_AVAILABLE / 数据不足",
             "不做买卖指令；配置判断仅待审核观察",
-            "地缘不输出0-10分数",
+            "不得编造或改写地缘/宏观风险 0-10 分数（由 Python 规则输出）",
         ],
     }
     user = (
