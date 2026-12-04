@@ -17,24 +17,15 @@ from indusradar.market_core import (
     DATA_STATUS_UNAVAILABLE,
     NORTH_AVAILABLE,
     NORTH_MISSING,
+    NORTH_NOT_DISCLOSED,
     NORTH_SUSPENDED,
     get_ai_sentiment,
     northbound_snapshot,
 )
+from indusradar.market_quality import PROVIDER_PREF
 from indusradar.settings import Settings, get_settings
 
 DATA_SHORT = "数据不足"
-# Display preference for one close — not multi-source cross-validation.
-# yfinance + yahoo_chart are Yahoo 体系备用 (same family redundancy only).
-PROVIDER_PREF = [
-    "baostock",
-    "akshare",
-    "yfinance",
-    "yahoo_chart",  # Yahoo 体系备用
-    "eastmoney_kline",
-    "basket_equal_weight",
-    "index_equal_weight_returns",
-]
 OPTICAL_BASKET_ID = "cn_optical_module"
 AI_INDEX_ID = "us_ai_compute"
 SEMI_CROSS_SPECS = [
@@ -233,10 +224,14 @@ def _sentiment_region(
         "label": display_label,
         "level": row.level,
         "median_pct": row.median_pct,
+        "mean_pct": row.mean_pct,
         "advance_ratio": row.advance_ratio,
+        "decline_ratio": row.decline_ratio,
         "sample_n": row.sample_n,
         "valid_n": row.valid_n,
         "advance_n": row.advance_n,
+        "decline_n": row.decline_n,
+        "extreme_n": row.extreme_n,
         "as_of": row.as_of.isoformat(),
         "method": row.method,
         "constituents": json.loads(row.constituents_json or "[]"),
@@ -633,8 +628,8 @@ def _fmt_north(north: dict[str, Any]) -> str:
     net = north.get("net_status")
     if net == NORTH_AVAILABLE and north.get("net_yi") is not None:
         net_s = f"净买入={north['net_yi']:+.2f}亿"
-    elif net == NORTH_SUSPENDED:
-        net_s = "净买入=停披"
+    elif net in {NORTH_SUSPENDED, NORTH_NOT_DISCLOSED}:
+        net_s = "净买入=停披/未披露"
     else:
         net_s = f"净买入={DATA_SHORT}"
     parts = [net_s, f"net_status={net}", f"disclosure={north.get('disclosure')}"]

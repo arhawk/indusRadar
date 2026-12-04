@@ -26,6 +26,21 @@ _DAILY_METRIC_EXTRAS: tuple[tuple[str, str], ...] = (
     ("fetched_at", "DATETIME"),
 )
 
+_MARKET_OBS_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("previous_close", "FLOAT"),
+    ("return_1d", "FLOAT"),
+    ("data_status", "VARCHAR(32)"),
+    ("constituent_coverage", "FLOAT"),
+    ("methodology_version", "VARCHAR(32)"),
+)
+
+_BOARD_SENTIMENT_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("mean_pct", "FLOAT"),
+    ("decline_ratio", "FLOAT"),
+    ("decline_n", "INTEGER DEFAULT 0"),
+    ("extreme_n", "INTEGER DEFAULT 0"),
+)
+
 
 def _ensure_sqlite_parent(url: str) -> None:
     if url.startswith("sqlite"):
@@ -69,15 +84,20 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
     if not str(engine.url).startswith("sqlite"):
         return
     with engine.begin() as conn:
-        existing = {
-            row[1]
-            for row in conn.execute(text("PRAGMA table_info(daily_metrics)")).fetchall()
-        }
-        if not existing:
-            return
-        for col, ddl in _DAILY_METRIC_EXTRAS:
-            if col not in existing:
-                conn.execute(text(f"ALTER TABLE daily_metrics ADD COLUMN {col} {ddl}"))
+        _alter_missing(conn, "daily_metrics", _DAILY_METRIC_EXTRAS)
+        _alter_missing(conn, "market_observations", _MARKET_OBS_EXTRAS)
+        _alter_missing(conn, "board_sentiment", _BOARD_SENTIMENT_EXTRAS)
+
+
+def _alter_missing(conn, table: str, extras: tuple[tuple[str, str], ...]) -> None:
+    existing = {
+        row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+    }
+    if not existing:
+        return
+    for col, ddl in extras:
+        if col not in existing:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
 
 
 @contextmanager

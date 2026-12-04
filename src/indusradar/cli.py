@@ -86,6 +86,47 @@ def metrics(
     console.print(f"[green]{BRAND}[/green] metrics {day}: wrote/updated batch (+{n} new rows)")
 
 
+@app.command()
+def backfill(
+    start: str = typer.Option(..., "--start", help="Start date YYYY-MM-DD"),
+    end: str = typer.Option(None, "--end", help="End date YYYY-MM-DD (default: start)"),
+    no_collect: bool = typer.Option(
+        False, "--no-collect", help="Skip collectors; recompute metrics only"
+    ),
+    mock: bool = typer.Option(False, "--mock", help="Use mock collectors when collecting"),
+) -> None:
+    """Dated history backfill: optional collect + per-day metrics/indices/sentiment."""
+    from indusradar.backfill import backfill_history
+
+    start_day = date.fromisoformat(start)
+    end_day = date.fromisoformat(end) if end else start_day
+    result = backfill_history(
+        start_day,
+        end_day,
+        collect=not no_collect,
+        use_mock=mock,
+    )
+    console.print(
+        f"[green]{BRAND}[/green] backfill {result['start']} → {result['end']}: "
+        f"metrics_days={result['metrics_days']} "
+        f"rows_written+={result['metrics_rows_written']}"
+    )
+    if result["collect"] is not None:
+        table = Table(title="collect")
+        table.add_column("Source")
+        table.add_column("OK")
+        table.add_column("Count")
+        table.add_column("Error")
+        for r in result["collect"]:
+            table.add_row(
+                r["name"],
+                "yes" if r["ok"] else "NO",
+                str(r["count"]),
+                r["error"] or "",
+            )
+        console.print(table)
+
+
 @app.command("extract-events")
 def extract_events_cmd(
     trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),

@@ -14,6 +14,7 @@ from indusradar.db.session import get_session, init_db, reset_engine_cache
 from indusradar.market_core import (
     DATA_STATUS_AVAILABLE,
     DATA_STATUS_UNAVAILABLE,
+    NORTH_NOT_DISCLOSED,
     NORTH_SUSPENDED,
     compute_ai_sentiment,
     northbound_snapshot,
@@ -180,10 +181,10 @@ def test_northbound_suspended_not_estimated(tmp_path):
         )
         session.flush()
         snap = northbound_snapshot(session, td)
-        assert snap["net_status"] == NORTH_SUSPENDED
+        assert snap["net_status"] == NORTH_NOT_DISCLOSED
         assert snap["net_yi"] is None
         assert snap["north_deal_yi"] == 20.0
-        assert snap["disclosure"] == "suspended"
+        assert snap["disclosure"] == NORTH_SUSPENDED
     reset_engine_cache()
 
 
@@ -254,6 +255,7 @@ def test_viz_binds_to_persisted_fields(tmp_path):
             "partial",
         }
         assert regions["自建产业指数"]["AI算力指数"]["level"] is not None
-        assert regions["北向资金"]["net_status"] == NORTH_SUSPENDED
+        assert regions["北向资金"]["net_status"] == NORTH_NOT_DISCLOSED
+        assert regions["北向资金"]["disclosure"] == NORTH_SUSPENDED
         assert "ICE DXY" not in (regions["宏观指标"]["美元指数"].get("口径") or "proxy")
     reset_engine_cache()

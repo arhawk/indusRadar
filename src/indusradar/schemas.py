@@ -8,6 +8,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+# Re-export Phase 1 unified bar metric contract.
+from indusradar.market_quality import MarketBarMetric as MarketBarMetric  # noqa: F401
+
 
 class EvidenceLevel(str, Enum):
     A = "A"
@@ -40,6 +43,12 @@ class MarketObservation(BaseModel):
     is_delayed: bool = False
     is_partial: bool = False
     is_mock: bool = False
+    # Quality trail (optional on raw bars; DailyMetric / MarketBarMetric is canonical).
+    previous_close: float | None = None
+    return_1d: float | None = None
+    data_status: str | None = None
+    constituent_coverage: float | None = None
+    methodology_version: str | None = None
 
 
 class MacroObservation(BaseModel):
