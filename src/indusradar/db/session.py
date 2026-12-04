@@ -51,6 +51,22 @@ _RAW_DOCUMENT_EXTRAS: tuple[tuple[str, str], ...] = (
     ("raw_metadata_json", "TEXT DEFAULT '{}'"),
 )
 
+_EVENT_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("event_type", "VARCHAR(64)"),
+    ("primary_topic", "VARCHAR(64)"),
+    ("event_status", "VARCHAR(32)"),
+    ("evidence_grade", "VARCHAR(8)"),
+    ("evidence_completeness", "VARCHAR(8)"),
+    ("impact_level", "VARCHAR(8)"),
+    ("impact_direction", "VARCHAR(32)"),
+    ("importance_score", "FLOAT"),
+    ("first_seen_at", "DATETIME"),
+    ("last_updated_at", "DATETIME"),
+    ("cluster_key", "VARCHAR(128)"),
+    ("jev_summary_json", "TEXT DEFAULT '{}'"),
+    ("gpt_upgraded", "BOOLEAN DEFAULT 0"),
+)
+
 
 def _ensure_sqlite_parent(url: str) -> None:
     if url.startswith("sqlite"):
@@ -98,6 +114,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         _alter_missing(conn, "market_observations", _MARKET_OBS_EXTRAS)
         _alter_missing(conn, "board_sentiment", _BOARD_SENTIMENT_EXTRAS)
         _alter_missing(conn, "raw_documents", _RAW_DOCUMENT_EXTRAS)
+        _alter_missing(conn, "events", _EVENT_EXTRAS)
 
 
 def _alter_missing(conn, table: str, extras: tuple[tuple[str, str], ...]) -> None:

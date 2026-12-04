@@ -8,6 +8,7 @@ from typing import Any
 
 from indusradar.jev.adapter import JevAdapter, JevCallResult, JevNotConfiguredError, JevTaskKind
 from indusradar.jev.logging_store import log_jev_call
+from indusradar.jev.map_results import map_adapter_result
 from indusradar.jev.review import maybe_enqueue_review
 from indusradar.jev.tasks import JevTaskDefinition, JevTaskId, build_task_catalog
 from indusradar.jev.unknown import unknown_result_payload
@@ -88,15 +89,25 @@ def run_task(
     # Prefer real HTTP when wired; otherwise return schema-valid UNKNOWN (no invented labels).
     remote = _dispatch(adapter, task, input_id=input_id, text=text, raise_if_missing=False)
     if remote.validation_status == "ok" and remote.result is not None:
-        envelope = _envelope(task, input_id, remote)
+        mapped = map_adapter_result(task, remote, text=text, extra=extra)
+        envelope = {
+            "task_id": task.task_id,
+            "task_version": task.version,
+            "input_id": input_id,
+            "result": mapped["result"],
+            "confidence": mapped.get("confidence"),
+            "unknown_fields": mapped.get("unknown_fields") or [],
+            "validation_status": "ok",
+        }
         ok, errors = validate_task_envelope(task.schema_name, envelope)
         if not ok:
             remote.validation_status = "error"
             remote.error = "schema_validation_failed: " + "; ".join(errors)[:400]
             remote.unknown_fields = list(dict.fromkeys([*(remote.unknown_fields or []), "result"]))
+            remote.result = None
         else:
-            remote.validation_status = envelope.get("validation_status", "ok")
-            remote.result = envelope.get("result")
+            remote.validation_status = "ok"
+            remote.result = envelope["result"]
             remote.confidence = envelope.get("confidence")
             remote.unknown_fields = list(envelope.get("unknown_fields") or [])
         remote.task_version = task.version
@@ -105,7 +116,7 @@ def run_task(
         maybe_enqueue_review(session, remote, task)
         return remote
 
-    # Stub / HTTP not wired / empty judgment → UNKNOWN payload that passes schema.
+    # HTTP error / unavailable → UNKNOWN payload that passes schema (never invent labels).
     unknown_payload = unknown_result_payload(task, text=text, extra=extra)
     envelope = {
         "task_id": task.task_id,
