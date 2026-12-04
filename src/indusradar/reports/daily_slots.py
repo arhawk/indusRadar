@@ -409,42 +409,263 @@ def catalysts_from_events(rows: list[EventRow], *, limit: int = 5) -> list[str]:
     return out[:limit]
 
 
-def core_from_gpt(
-    session: Session,
-    rows: list[EventRow],
-) -> dict[str, str]:
-    """Pull latest GPT deep-analysis snippets into soft core fields when present."""
-    upgraded = [r for r in rows if r.gpt_upgraded]
-    if not upgraded:
-        return {}
-    top = upgraded[0]
-    analysis_row = session.scalar(
+def _importance_rank(row: EventRow) -> tuple:
+    grade = (row.evidence_grade or row.evidence_level or "E5").upper()
+    grade_rank = {"E1": 5, "E2": 4, "E3": 3, "E4": 2, "E5": 1, "A": 5, "B": 4, "C": 3}.get(
+        grade, 0
+    )
+    return (
+        1 if row.gpt_upgraded else 0,
+        row.importance_score if row.importance_score is not None else -1.0,
+        grade_rank,
+    )
+
+
+def _latest_ok_gpt(session: Session, event_id: str) -> GptAnalysisRow | None:
+    return session.scalar(
         select(GptAnalysisRow)
         .where(
-            GptAnalysisRow.event_id == top.event_id,
+            GptAnalysisRow.event_id == event_id,
             GptAnalysisRow.status == "ok",
         )
         .order_by(GptAnalysisRow.created_at.desc())
         .limit(1)
     )
-    if not analysis_row:
-        return {}
-    try:
-        payload = json.loads(analysis_row.analysis_json or "{}")
-    except json.JSONDecodeError:
-        return {}
-    summary = payload.get("summary")
-    out: dict[str, str] = {}
-    if summary:
-        out["核心驱动"] = f"{summary}（来自 GPT deep_research / {top.event_id}）"
-    gap = payload.get("expectation_gap") or {}
-    if isinstance(gap, dict) and gap.get("gap_assessment"):
-        out["当日最大超预期点"] = str(gap["gap_assessment"])
-    risks = payload.get("risk_explain") or []
-    if isinstance(risks, list) and risks:
-        first = risks[0]
-        if isinstance(first, dict) and first.get("mechanism"):
-            out["当日最大利空点"] = str(first["mechanism"])
+
+
+def _format_evidence_binding(
+    session: Session,
+    event_id: str,
+    payload: dict[str, Any],
+) -> list[str]:
+    """Prefer model evidence_refs; fall back to EventEvidence links."""
+    refs: list[str] = []
+    raw_refs = payload.get("evidence_refs") or []
+    if isinstance(raw_refs, list):
+        for ref in raw_refs[:4]:
+            if not isinstance(ref, dict):
+                continue
+            doc_id = str(ref.get("document_id") or "")[:12]
+            excerpt = str(ref.get("excerpt") or "")[:60]
+            role = ref.get("role") or "?"
+            if doc_id:
+                refs.append(f"{doc_id}… role={role} {excerpt}".strip())
+    if not refs:
+        refs = evidence_refs_for(session, event_id, limit=3)
+    return refs
+
+
+def _gap_line(gap: Any, *, event_id: str, refs: list[str]) -> str | None:
+    if not isinstance(gap, dict):
+        return None
+    assessment = gap.get("gap_assessment")
+    eids = gap.get("evidence_ids") or []
+    if gap.get("status") == "NOT_AVAILABLE" or not assessment or not eids:
+        return None
+    ref_s = f" | evidence: {'; '.join(refs)}" if refs else ""
+    return f"{assessment}（{event_id}{ref_s}）"
+
+
+def _risk_line(risks: Any, *, event_id: str, refs: list[str]) -> str | None:
+    if not isinstance(risks, list) or not risks:
+        return None
+    first = risks[0]
+    if not isinstance(first, dict):
+        return None
+    mechanism = first.get("mechanism")
+    eids = first.get("evidence_ids") or []
+    if not mechanism or not eids:
+        return None
+    ref_s = f" | evidence: {'; '.join(refs)}" if refs else ""
+    rtype = first.get("risk_type") or "risk"
+    return f"[{rtype}] {mechanism}（{event_id}{ref_s}）"
+
+
+def _chain_lines(chain: Any, *, event_id: str, limit: int = 3) -> list[str]:
+    if not isinstance(chain, list):
+        return []
+    out: list[str] = []
+    for item in chain:
+        if not isinstance(item, dict):
+            continue
+        eids = item.get("evidence_ids") or []
+        mechanism = item.get("mechanism")
+        if not eids or not mechanism:
+            continue
+        segment = item.get("segment") or "?"
+        direction = item.get("direction") or "?"
+        eid_s = ",".join(str(x)[:12] for x in eids[:3])
+        out.append(
+            f"{segment}/{direction}: {mechanism}（{event_id} | evidence_ids={eid_s}）"
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def high_ei_candidates(rows: list[EventRow]) -> list[EventRow]:
+    """Events that pass the GPT gate (high E/I or CONFLICTED)."""
+    from indusradar.gpt.deep_analysis import should_run_deep_analysis
+
+    out: list[EventRow] = []
+    for r in rows:
+        upgrade, _ = should_run_deep_analysis(
+            evidence_grade=r.evidence_grade or r.evidence_level,
+            importance_score=r.importance_score,
+            event_status=r.event_status,
+        )
+        if upgrade:
+            out.append(r)
+    return sorted(out, key=_importance_rank, reverse=True)
+
+
+def ensure_gpt_depth_for_events(
+    session: Session,
+    rows: list[EventRow],
+    *,
+    settings: Any | None = None,
+    limit: int = 5,
+) -> dict[str, int]:
+    """Run selective GPT deep analysis for gated window events missing an ok record.
+
+    Soft-fails without keys / evidence; never invents numbers.
+    """
+    from indusradar.gpt.deep_analysis import run_deep_analysis
+    from indusradar.settings import Settings, get_settings
+
+    settings = settings or get_settings()
+    assert isinstance(settings, Settings)
+    tallies = {"ok": 0, "skipped": 0, "not_configured": 0, "error": 0}
+    candidates = high_ei_candidates(rows)[:limit]
+    for row in candidates:
+        existing = _latest_ok_gpt(session, row.event_id)
+        if existing is not None:
+            continue
+        outcome = run_deep_analysis(session, row, settings=settings)
+        if outcome.status in tallies:
+            tallies[outcome.status] += 1
+        else:
+            tallies["error"] += 1
+    return tallies
+
+
+def core_from_gpt(
+    session: Session,
+    rows: list[EventRow],
+) -> dict[str, Any]:
+    """Pull GPT deep-analysis into §1 conclusions with evidence bindings.
+
+    No evidence-backed GPT payload → honest NO_EVIDENCE_JUDGMENT / NOT_AVAILABLE.
+    Never invents expectation-gap or risk text.
+    """
+    candidates = high_ei_candidates(rows)
+    depth_entries: list[dict[str, Any]] = []
+    driver_parts: list[str] = []
+    surprise_parts: list[str] = []
+    risk_parts: list[str] = []
+
+    # Prefer upgraded high-E/I events; also allow any gpt_upgraded in window.
+    pool = candidates or [r for r in rows if r.gpt_upgraded]
+    pool = sorted(pool, key=_importance_rank, reverse=True)
+
+    for row in pool[:5]:
+        analysis_row = _latest_ok_gpt(session, row.event_id)
+        if not analysis_row:
+            refs = evidence_refs_for(session, row.event_id, limit=2)
+            depth_entries.append(
+                {
+                    "event_id": row.event_id,
+                    "title": row.title,
+                    "status": "NOT_AVAILABLE",
+                    "display": (
+                        f"{event_line(row)} — GPT深度分析不可用"
+                        f"（无成功记录或证据不足；{NOT_AVAILABLE_ZH}）"
+                    ),
+                    "evidence_refs": refs,
+                    "chain_impact": [],
+                    "expectation_gap": NO_EVIDENCE_JUDGMENT,
+                }
+            )
+            continue
+        try:
+            payload = json.loads(analysis_row.analysis_json or "{}")
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+
+        refs = _format_evidence_binding(session, row.event_id, payload)
+        if not refs:
+            depth_entries.append(
+                {
+                    "event_id": row.event_id,
+                    "title": row.title,
+                    "status": "NOT_AVAILABLE",
+                    "display": f"{event_line(row)} — 无证据引用，跳过深度结论",
+                    "evidence_refs": [],
+                    "chain_impact": [],
+                    "expectation_gap": NO_EVIDENCE_JUDGMENT,
+                }
+            )
+            continue
+
+        summary = payload.get("summary")
+        ref_s = f" | evidence: {'; '.join(refs)}"
+        if summary:
+            driver_parts.append(
+                f"{summary}（GPT deep_research / {row.event_id}{ref_s}）"
+            )
+
+        gap_line = _gap_line(payload.get("expectation_gap"), event_id=row.event_id, refs=refs)
+        if gap_line:
+            surprise_parts.append(gap_line)
+
+        risk_line = _risk_line(payload.get("risk_explain"), event_id=row.event_id, refs=refs)
+        if risk_line:
+            risk_parts.append(risk_line)
+
+        chain = _chain_lines(payload.get("chain_impact"), event_id=row.event_id)
+        depth_entries.append(
+            {
+                "event_id": row.event_id,
+                "title": row.title,
+                "status": "ok",
+                "display": (
+                    f"{summary}（{row.event_id}{ref_s}）"
+                    if summary
+                    else f"{event_line(row)}{ref_s}"
+                ),
+                "evidence_refs": refs,
+                "chain_impact": chain,
+                "expectation_gap": gap_line or NO_EVIDENCE_JUDGMENT,
+                "risk_explain": risk_line,
+                "model_name": analysis_row.model_name,
+                "prompt_version": analysis_row.prompt_version,
+            }
+        )
+
+    out: dict[str, Any] = {"GPT深度分析": depth_entries}
+    if driver_parts:
+        out["核心驱动"] = "；".join(driver_parts[:3])
+    if surprise_parts:
+        out["当日最大超预期点"] = "；".join(surprise_parts[:2])
+    elif candidates:
+        out["当日最大超预期点"] = NO_EVIDENCE_JUDGMENT
+    if risk_parts:
+        out["当日最大利空点"] = "；".join(risk_parts[:2])
+    elif candidates and not risk_parts:
+        # High E/I present but no evidence-bound risk text → do not invent
+        out.setdefault("当日最大利空点", NO_EVIDENCE_JUDGMENT)
+
+    if not depth_entries and not candidates:
+        out["GPT深度分析"] = [
+            {
+                "event_id": None,
+                "status": "NOT_AVAILABLE",
+                "display": f"窗口内无高 E/I 事件触发 GPT 深度分析（{NOT_AVAILABLE_ZH}）",
+                "evidence_refs": [],
+            }
+        ]
     return out
 
 

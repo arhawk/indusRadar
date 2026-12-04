@@ -66,6 +66,24 @@ class DeepAnalysisOutcome:
     errors: list[str] = field(default_factory=list)
 
 
+def has_evidence_for_analysis(
+    session: Session,
+    event_id: str,
+    docs: list[RawDocumentRow] | None = None,
+) -> tuple[bool, str]:
+    """Deep analysis requires at least one linked evidence doc or provided doc payload."""
+    if docs:
+        return True, "docs_provided"
+    from sqlalchemy import select
+
+    link = session.scalar(
+        select(EventEvidenceRow).where(EventEvidenceRow.event_id == event_id).limit(1)
+    )
+    if link is not None:
+        return True, "evidence_link"
+    return False, "no_evidence"
+
+
 def run_deep_analysis(
     session: Session,
     event: EventRow,
@@ -74,7 +92,10 @@ def run_deep_analysis(
     settings: Settings | None = None,
     force: bool = False,
 ) -> DeepAnalysisOutcome:
-    """Run GPT deep analysis for one event when gate passes. Soft-fail without LLM key."""
+    """Run GPT deep analysis for one event when gate passes. Soft-fail without LLM key.
+
+    No evidence docs/links → skip honestly (NOT_AVAILABLE); never invent analysis.
+    """
     settings = settings or get_settings()
     upgrade, reason = should_run_deep_analysis(
         evidence_grade=event.evidence_grade or event.evidence_level,
@@ -83,6 +104,28 @@ def run_deep_analysis(
     )
     if not force and not upgrade:
         return DeepAnalysisOutcome(status="skipped", reason=reason)
+
+    ok_evidence, evidence_reason = has_evidence_for_analysis(session, event.event_id, docs)
+    if not ok_evidence:
+        _persist_skip(
+            session,
+            event.event_id,
+            status="skipped",
+            reason="no_evidence",
+            analysis={
+                "gate_reason": reason,
+                "status": "NOT_AVAILABLE",
+                "open_questions": ["no_evidence_for_deep_analysis"],
+                "summary": None,
+                "chain_impact": [],
+                "expectation_gap": None,
+                "risk_explain": [],
+            },
+        )
+        return DeepAnalysisOutcome(
+            status="skipped",
+            reason=evidence_reason,
+        )
 
     if not settings.llm_configured:
         _persist_skip(
@@ -98,6 +141,20 @@ def run_deep_analysis(
         )
 
     evidence_docs = docs if docs is not None else _load_event_docs(session, event.event_id)
+    if not evidence_docs:
+        _persist_skip(
+            session,
+            event.event_id,
+            status="skipped",
+            reason="evidence_docs_unresolved",
+            analysis={
+                "gate_reason": reason,
+                "status": "NOT_AVAILABLE",
+                "open_questions": ["evidence_links_present_but_docs_missing"],
+            },
+        )
+        return DeepAnalysisOutcome(status="skipped", reason="evidence_docs_unresolved")
+
     payload = _build_payload(event, evidence_docs)
     user = (
         f"## 事件\n{json.dumps(payload['event'], ensure_ascii=False)}\n\n"
@@ -110,7 +167,8 @@ def run_deep_analysis(
         "open_questions ([string]),\n"
         "evidence_refs ([{document_id, excerpt, role}]),\n"
         "inferences ([{claim, label: FACT|RUMOR|INFERENCE, evidence_ids}]).\n"
-        "不得编造未提供的数字。"
+        "每条传导/预期差/风险结论必须引用 evidence_ids（文档 document_id）。"
+        "无证据支撑的字段填 null，不得编造未提供的数字。"
     )
 
     try:
@@ -120,7 +178,9 @@ def run_deep_analysis(
         result = client.generate_json(system_prompt=SYSTEM, user_prompt=user)
         analysis = dict(result.parsed)
         analysis["gate_reason"] = reason
+        analysis["evidence_status"] = evidence_reason
         analysis.setdefault("open_questions", [])
+        analysis = _sanitize_analysis(analysis, evidence_docs)
         refs = analysis.get("evidence_refs") or []
         row = GptAnalysisRow(
             event_id=event.event_id,
@@ -166,6 +226,108 @@ def run_deep_analysis(
             reason=str(exc)[:400],
             errors=[str(exc)],
         )
+
+
+def _sanitize_analysis(
+    analysis: dict[str, Any],
+    docs: list[RawDocumentRow],
+) -> dict[str, Any]:
+    """Drop ungrounded claims; keep only evidence_ids that match provided docs."""
+    known = {d.content_hash for d in docs}
+    known.update({d.content_hash[:12] for d in docs})
+
+    def _ids_ok(ids: Any) -> list[str]:
+        if not isinstance(ids, list):
+            return []
+        out: list[str] = []
+        for i in ids:
+            s = str(i)
+            if s in known or any(s.startswith(h) or h.startswith(s) for h in known):
+                out.append(s)
+        return out
+
+    chain = analysis.get("chain_impact") or []
+    if isinstance(chain, list):
+        cleaned_chain = []
+        for item in chain:
+            if not isinstance(item, dict):
+                continue
+            eids = _ids_ok(item.get("evidence_ids"))
+            if not eids:
+                continue
+            item = dict(item)
+            item["evidence_ids"] = eids
+            cleaned_chain.append(item)
+        analysis["chain_impact"] = cleaned_chain
+
+    gap = analysis.get("expectation_gap")
+    if isinstance(gap, dict):
+        eids = _ids_ok(gap.get("evidence_ids"))
+        if eids:
+            gap = dict(gap)
+            gap["evidence_ids"] = eids
+            analysis["expectation_gap"] = gap
+        else:
+            analysis["expectation_gap"] = {
+                "consensus": gap.get("consensus"),
+                "new_info": gap.get("new_info"),
+                "gap_assessment": None,
+                "evidence_ids": [],
+                "status": "NOT_AVAILABLE",
+            }
+
+    risks = analysis.get("risk_explain") or []
+    if isinstance(risks, list):
+        cleaned_risks = []
+        for item in risks:
+            if not isinstance(item, dict):
+                continue
+            eids = _ids_ok(item.get("evidence_ids"))
+            if not eids:
+                continue
+            item = dict(item)
+            item["evidence_ids"] = eids
+            cleaned_risks.append(item)
+        analysis["risk_explain"] = cleaned_risks
+
+    refs = analysis.get("evidence_refs") or []
+    if isinstance(refs, list):
+        cleaned_refs = []
+        for ref in refs:
+            if not isinstance(ref, dict):
+                continue
+            doc_id = str(ref.get("document_id") or "")
+            if doc_id and (
+                doc_id in known or any(doc_id.startswith(h) or h.startswith(doc_id) for h in known)
+            ):
+                cleaned_refs.append(ref)
+        # Fallback: synthesize refs from provided docs when model omitted them
+        if not cleaned_refs:
+            cleaned_refs = [
+                {
+                    "document_id": d.content_hash,
+                    "excerpt": (d.summary or d.title or "")[:120],
+                    "role": "supporting",
+                }
+                for d in docs[:6]
+            ]
+        analysis["evidence_refs"] = cleaned_refs
+
+    inferences = analysis.get("inferences") or []
+    if isinstance(inferences, list):
+        cleaned_inf = []
+        for item in inferences:
+            if not isinstance(item, dict):
+                continue
+            eids = _ids_ok(item.get("evidence_ids"))
+            if not eids:
+                continue
+            item = dict(item)
+            item["evidence_ids"] = eids
+            cleaned_inf.append(item)
+        analysis["inferences"] = cleaned_inf
+
+    return analysis
 
 
 def _persist_skip(

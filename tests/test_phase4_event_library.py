@@ -149,9 +149,10 @@ def test_build_events_soft_fail_without_keys(monkeypatch, tmp_path):
         assert result.clusters == 1
         assert result.events_created == 1
         assert result.evidence_links == 2  # primary + reprint
-        assert result.jev_not_configured is True
-        # GPT gate skips (importance unknown without Jev) OR not_configured if forced
+        # Free default Jev model is keyless (configured=True); paid models need a key.
+        # Soft-fail still forbids invented GPT upgrades when gate/evidence/keys fail.
         assert result.gpt_ok == 0
+        assert result.gpt_error == 0
 
         events = list(session.scalars(select(EventRow)).all())
         assert len(events) == 1
@@ -205,12 +206,15 @@ def test_selective_gpt_persists_when_forced_gate(monkeypatch, tmp_path):
 
         ev = session.scalar(select(EventRow).where(EventRow.event_id == "EVT-testgpt"))
         assert ev is not None
+        # No evidence docs/links → honest skip (NOT_AVAILABLE), never invent analysis
         outcome = run_deep_analysis(session, ev, docs=[], settings=settings)
-        assert outcome.status == "not_configured"
+        assert outcome.status == "skipped"
+        assert outcome.reason == "no_evidence"
         rows = list(session.scalars(select(GptAnalysisRow)).all())
         assert len(rows) == 1
-        assert rows[0].status == "not_configured"
+        assert rows[0].status == "skipped"
         payload = json.loads(rows[0].analysis_json)
+        assert payload.get("status") == "NOT_AVAILABLE"
         assert "skip_reason" in payload or "open_questions" in payload
 
     reset_engine_cache()
