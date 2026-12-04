@@ -13,9 +13,10 @@ ENV_JEV_API_KEY = "JEV_API_KEY"
 ENV_JEV_BASE_URL = "JEV_BASE_URL"
 ENV_JEV_MODEL = "JEV_MODEL"
 
-# Placeholder defaults until Zhao confirms the real Jev install/base URL.
+# Base URL: confirm against the real TypeSafe/Jev install.
 DEFAULT_JEV_BASE_URL = "https://api.jev.ai"  # placeholder — confirm with real install
-DEFAULT_JEV_MODEL = ""  # leave empty until model id is known
+# TypeSafe/Jev docs: alias `jev-latest`; pin `jev-1.14.0` / `jev-1.13.0` for production.
+DEFAULT_JEV_MODEL = "jev-latest"
 
 
 def env_path(repo_root: Path | None = None) -> Path:

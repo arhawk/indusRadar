@@ -42,7 +42,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("JEV_BASE_URL", "INDUSRADAR_JEV_BASE_URL"),
     )
     jev_model: str = Field(
-        default="",
+        default="jev-latest",
         validation_alias=AliasChoices("JEV_MODEL", "INDUSRADAR_JEV_MODEL"),
     )
 

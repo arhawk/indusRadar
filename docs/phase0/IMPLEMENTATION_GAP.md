@@ -38,7 +38,7 @@ Gap severity: **P0** blocks master Phase 1–3 · **P1** needed for trustworthy 
 
 | Gap | Sev | Notes |
 |---|---|---|
-| Real Jev HTTP/SDK unknown | P0 | Placeholders `JEV_BASE_URL` / `JEV_MODEL`; confirm install |
+| Real Jev HTTP/SDK details | P0 | `JEV_MODEL=jev-latest` (TypeSafe alias; pin `jev-1.14.0`/`jev-1.13.0` in prod); confirm `JEV_BASE_URL` + auth against install |
 | J01–J10 registry, labels, versions, schemas | P0 (Phase 3) | Not started |
 | UNKNOWN / confidence / validation pipeline | P1 | Stub result envelope only |
 | Human review queue + eval sets | P2 | |

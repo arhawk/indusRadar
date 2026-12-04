@@ -76,14 +76,14 @@ with st.expander(
         )
         model = st.text_input(
             "JEV_MODEL",
-            value=jev_env.get(ENV_JEV_MODEL) or "",
-            help="Optional model id (leave empty if unknown).",
+            value=jev_env.get(ENV_JEV_MODEL) or "jev-latest",
+            help="TypeSafe/Jev: jev-latest (default) or pin jev-1.14.0 / jev-1.13.0.",
         )
         submitted = st.form_submit_button("Save to local .env")
         if submitted:
             updates: dict[str, str] = {
                 ENV_JEV_BASE_URL: (base_url or DEFAULT_JEV_BASE_URL).strip(),
-                ENV_JEV_MODEL: (model or "").strip(),
+                ENV_JEV_MODEL: (model or "jev-latest").strip(),
             }
             if api_key.strip():
                 updates[ENV_JEV_API_KEY] = api_key.strip()
