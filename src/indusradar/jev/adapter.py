@@ -92,6 +92,81 @@ def _is_free_model(model: str) -> bool:
     return m.endswith("-free") or m.endswith("_free")
 
 
+# SystemOne Score criteria: ordered list, 2–10 levels (API hard max).
+SCORE_CRITERIA_MIN = 2
+SCORE_CRITERIA_MAX = 10
+
+
+def _systemone_error_message(payload: dict[str, Any]) -> str:
+    """Prefer FastAPI ``detail`` / ``message`` / ``error`` for HTTP error text."""
+    detail = payload.get("detail")
+    if isinstance(detail, list):
+        parts: list[str] = []
+        for item in detail[:3]:
+            if isinstance(item, dict):
+                loc = ".".join(str(x) for x in (item.get("loc") or [])[-3:])
+                msg = item.get("msg") or item.get("type") or ""
+                parts.append(f"{loc}: {msg}" if loc else str(msg))
+            else:
+                parts.append(str(item))
+        if parts:
+            return "; ".join(parts)[:400]
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()[:400]
+    msg = payload.get("message") or payload.get("error")
+    return str(msg)[:400] if msg else ""
+
+
+def build_score_criteria(
+    *,
+    scale: tuple[float, float] | None = None,
+    levels: list[str] | None = None,
+) -> list[str]:
+    """Build ≤10 ordered Score level descriptions (SystemOne max).
+
+    OpenCode/SystemOne rejects criteria lists longer than 10 (HTTP 422). A 0–10
+    business scale therefore uses 10 levels (indices 0..9), mapped back to
+    ``[lo, hi]`` by the adapter.
+    """
+    if levels:
+        cleaned = [str(x).strip() for x in levels if str(x).strip()]
+        if len(cleaned) < SCORE_CRITERIA_MIN:
+            raise ValueError(
+                f"score levels need at least {SCORE_CRITERIA_MIN} descriptions"
+            )
+        return cleaned[:SCORE_CRITERIA_MAX]
+
+    lo, hi = scale or (0.0, 10.0)
+    # Prefer 10 buckets for a 0–10 scale; never exceed API max.
+    span = float(hi) - float(lo)
+    n_levels = SCORE_CRITERIA_MAX if span >= 9 else max(
+        SCORE_CRITERIA_MIN, min(SCORE_CRITERIA_MAX, int(span) + 1)
+    )
+    top = max(n_levels - 1, 1)
+    return [
+        f"Level {i}: toward {lo + i * span / top:.1f} on the {lo:g}–{hi:g} scale"
+        for i in range(n_levels)
+    ]
+
+
+def map_level_score_to_scale(
+    raw_score: float,
+    *,
+    scale: tuple[float, float],
+    n_levels: int,
+) -> float:
+    """Map SystemOne level-index score (0..n-1, may be fractional) onto ``scale``."""
+    lo, hi = scale
+    top = max(int(n_levels) - 1, 1)
+    mapped = float(lo) + (float(raw_score) / top) * (float(hi) - float(lo))
+    # Clamp so schema min/max accept the value (never invent; only bound API noise).
+    if mapped < lo:
+        return float(lo)
+    if mapped > hi:
+        return float(hi)
+    return mapped
+
+
 class JevAdapter:
     """Thin client boundary for OpenCode Zen SystemOne Choice / Score / Noul."""
 
@@ -227,13 +302,13 @@ class JevAdapter:
                         break
                     if resp.is_error:
                         if resp.status_code in {502, 503, 504} and attempt < attempts:
-                            msg = payload.get("message") or payload.get("error")
+                            msg = _systemone_error_message(payload)
                             last_err = RuntimeError(
                                 f"jev systemone HTTP {resp.status_code}"
                                 + (f": {msg}" if msg else "")
                             )
                             continue
-                        msg = payload.get("message") or payload.get("error")
+                        msg = _systemone_error_message(payload)
                         raise RuntimeError(
                             f"jev systemone HTTP {resp.status_code}"
                             + (f": {msg}" if msg else "")
@@ -348,12 +423,16 @@ class JevAdapter:
                 raise JevNotConfiguredError()
             return self._missing(task_id=task_id, task_kind=JevTaskKind.SCORE, input_id=input_id)
         lo, hi = scale or (0.0, 10.0)
-        # Score uses ordered level descriptions (0..n-1). Map 0–10 → 11 levels.
-        n_levels = max(2, min(11, int(hi - lo) + 1))
-        criteria = levels or [
-            f"Level {i}: toward {lo + i * (hi - lo) / max(n_levels - 1, 1):.1f} on the scale"
-            for i in range(n_levels)
-        ]
+        try:
+            criteria = build_score_criteria(scale=(lo, hi), levels=levels)
+        except ValueError as exc:
+            return self._http_error(
+                task_id=task_id,
+                task_kind=JevTaskKind.SCORE,
+                input_id=input_id,
+                task_version=task_version,
+                error=str(exc),
+            )
         qid = "q"
         try:
             data = self._post_systemone(
@@ -362,7 +441,7 @@ class JevAdapter:
                 question={
                     "type": "score",
                     "instructions": instructions
-                    or f"Rate the content on a {lo}–{hi} importance/risk scale for task {task_id}. "
+                    or f"Rate the content on a {lo:g}–{hi:g} importance/risk scale for task {task_id}. "
                     "If evidence is insufficient, prefer the lowest-confidence middle-avoiding "
                     "interpretation; do not invent facts.",
                     "criteria": criteria,
@@ -380,9 +459,20 @@ class JevAdapter:
                     error="systemone response missing score",
                     raw={"response": data},
                 )
-            # Map level index spectrum → [lo, hi]
-            top = max(len(criteria) - 1, 1)
-            mapped = float(lo) + (float(raw_score) / top) * (float(hi) - float(lo))
+            try:
+                raw_f = float(raw_score)
+            except (TypeError, ValueError):
+                return self._http_error(
+                    task_id=task_id,
+                    task_kind=JevTaskKind.SCORE,
+                    input_id=input_id,
+                    task_version=task_version,
+                    error=f"systemone score not numeric: {type(raw_score).__name__}",
+                    raw={"response": data},
+                )
+            mapped = map_level_score_to_scale(
+                raw_f, scale=(float(lo), float(hi)), n_levels=len(criteria)
+            )
             return JevCallResult(
                 task_id=task_id,
                 task_kind=JevTaskKind.SCORE,
@@ -391,6 +481,7 @@ class JevAdapter:
                 result={
                     "score": round(mapped, 4),
                     "raw_level_score": raw_score,
+                    "n_levels": len(criteria),
                     "probabilities": answer.get("probabilities") or {},
                     "legend": answer.get("legend"),
                 },

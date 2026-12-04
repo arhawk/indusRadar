@@ -4,6 +4,10 @@
 {"task_id": "J03", "input_id": "fx-j03-empty", "text": "", "expect": {"field": "evidence_grade", "label": "UNKNOWN"}}
 {"task_id": "J04", "input_id": "fx-j04-empty", "text": "", "expect": {"field": "event_stage", "label": "UNKNOWN"}}
 {"task_id": "J05", "input_id": "fx-j05-empty", "text": "", "expect": {"field": "impact_direction", "label": "UNKNOWN"}}
+{"task_id": "J06", "input_id": "fx-j06-empty", "text": "", "expect": {"field": "importance_score", "score_null": true}}
+{"task_id": "J06", "input_id": "fx-j06-thin", "text": "x", "expect": {"field": "importance_score", "score_null": true}}
 {"task_id": "J07", "input_id": "fx-j07-empty", "text": "", "expect": {"field": "risk_type", "label": "UNKNOWN"}}
+{"task_id": "J08", "input_id": "fx-j08-empty", "text": "", "expect": {"field": "risk_score", "score_null": true}}
+{"task_id": "J08", "input_id": "fx-j08-thin", "text": "x", "expect": {"field": "risk_score", "score_null": true}}
 {"task_id": "J09", "input_id": "fx-j09-empty", "text": "", "extra": {"evidence_question": "formal_order"}, "expect": {"field": "answer", "label": "UNKNOWN"}}
 {"task_id": "J10", "input_id": "fx-j10-empty", "text": ""}

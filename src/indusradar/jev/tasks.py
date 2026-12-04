@@ -138,6 +138,33 @@ J10_ENTITY_TYPES = [
     "UNKNOWN",
 ]
 
+# SystemOne Score allows at most 10 ordered levels (indices 0..9 → mapped to 0–10).
+J06_SCORE_LEVELS = [
+    "Negligible: no meaningful industry or company relevance",
+    "Minimal: local noise or weakly related mention",
+    "Low: minor company-specific detail without chain impact",
+    "Limited: narrow segment relevance, weak evidence",
+    "Moderate: notable company ops signal, limited scope",
+    "Material: clear segment supply/demand or ops impact",
+    "Elevated: multi-factor industry-scope signal",
+    "High: strong ops/trend evidence with broad relevance",
+    "Very high: chain-wide or multi-company impact",
+    "Critical: industry-moving event with strong direct evidence",
+]
+
+J08_SCORE_LEVELS = [
+    "Negligible risk: no credible risk signal",
+    "Minimal risk: remote / speculative concern",
+    "Low risk: limited probability or impact",
+    "Contained risk: localized, manageable exposure",
+    "Moderate risk: credible but bounded exposure",
+    "Elevated risk: material probability or impact",
+    "High risk: significant probability and impact",
+    "Severe risk: broad scope or lasting damage path",
+    "Critical risk: high probability of major loss",
+    "Extreme risk: systemic / irreversible threat signal",
+]
+
 
 @dataclass(frozen=True)
 class JevTaskDefinition:
@@ -148,6 +175,7 @@ class JevTaskDefinition:
     description: str
     labels: list[str] = field(default_factory=list)
     score_scale: tuple[float, float] | None = None
+    score_levels: list[str] = field(default_factory=list)
     result_required: list[str] = field(default_factory=list)
     schema_name: str = ""
     notes: str = ""
@@ -161,6 +189,7 @@ class JevTaskDefinition:
             "description": self.description,
             "labels": list(self.labels),
             "score_scale": list(self.score_scale) if self.score_scale else None,
+            "score_levels": list(self.score_levels) if self.score_levels else None,
             "result_required": list(self.result_required),
             "schema_name": self.schema_name,
             "notes": self.notes,
@@ -234,6 +263,7 @@ def build_task_catalog() -> dict[str, JevTaskDefinition]:
             description="Importance 0–10; missing evidence dimensions stay null (not mid-score).",
             labels=[],
             score_scale=(0.0, 10.0),
+            score_levels=list(J06_SCORE_LEVELS),
             result_required=["importance_score", "dimension_scores"],
             schema_name="j06_importance",
         ),
@@ -255,6 +285,7 @@ def build_task_catalog() -> dict[str, JevTaskDefinition]:
             description="Risk score 0–10 with probability vs impact kept separate; null when unknown.",
             labels=[],
             score_scale=(0.0, 10.0),
+            score_levels=list(J08_SCORE_LEVELS),
             result_required=["risk_score", "probability_score", "impact_score"],
             schema_name="j08_risk_score",
         ),
