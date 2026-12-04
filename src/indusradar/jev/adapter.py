@@ -1,6 +1,7 @@
-"""Unified Jev adapter — TypeSafe System One HTTP (Choice / Score / Noul).
+"""Unified Jev adapter — jevai.org native Decisions (Choice / Score / Noul).
 
-POST ``{base}/v1/systemone`` with ``{state, model, questions}``.
+POST ``{base}/api/v1/decisions`` with ``{state, model?, questions}``.
+Response envelope ``{code, message, data}`` — ``code == 0`` is success.
 Missing API key → soft ``not_configured`` (collect/metrics unaffected).
 """
 
@@ -62,33 +63,48 @@ class JevCallResult:
         return self.validation_status == "ok" and self.error is None
 
 
+# Legacy TypeSafe aliases → jevai.org Jev identifiers.
+_MODEL_ALIASES = {
+    "jev-latest": "typesafe-ai/jev",
+    "jev-1.14.0": "typesafe-ai/jev",
+    "jev-1.13.0": "typesafe-ai/jev",
+}
+
+
+def _normalize_model(model: str) -> str:
+    raw = (model or "").strip() or "typesafe-ai/jev"
+    return _MODEL_ALIASES.get(raw, raw)
+
+
 class JevAdapter:
-    """Thin client boundary for TypeSafe/Jev Choice / Score / Noul."""
+    """Thin client boundary for jevai.org Choice / Score / Noul."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self.api_key = (self.settings.jev_api_key or "").strip()
         self.base_url = (self.settings.jev_base_url or DEFAULT_JEV_BASE_URL).rstrip("/")
-        self.model = (self.settings.jev_model or "jev-latest").strip() or "jev-latest"
+        self.model = _normalize_model(self.settings.jev_model or "")
         if not self.api_key:
             file_env = read_jev_env()
             self.api_key = file_env[ENV_JEV_API_KEY]
             self.base_url = (file_env[ENV_JEV_BASE_URL] or self.base_url).rstrip("/")
-            self.model = file_env[ENV_JEV_MODEL] or self.model
+            self.model = _normalize_model(file_env[ENV_JEV_MODEL] or self.model)
 
     @property
     def configured(self) -> bool:
         return bool(self.api_key)
 
-    def systemone_url(self) -> str:
-        """Resolve TypeSafe System One endpoint from configured base URL."""
+    def decisions_url(self) -> str:
+        """Resolve native Decisions endpoint from configured base URL."""
         base = self.base_url.rstrip("/")
-        if base.endswith("/systemone"):
+        if base.endswith("/api/v1/decisions"):
             return base
-        if base.endswith("/v1"):
-            return f"{base}/systemone"
-        # api.typesafe.ai or api.jev.ai → /v1/systemone
-        return f"{base}/v1/systemone"
+        if base.endswith("/api/v1"):
+            return f"{base}/decisions"
+        if base.endswith("/decisions"):
+            return base
+        # https://www.jevai.org → /api/v1/decisions
+        return f"{base}/api/v1/decisions"
 
     def _missing(self, *, task_id: str, task_kind: JevTaskKind, input_id: str) -> JevCallResult:
         return JevCallResult(
@@ -126,28 +142,79 @@ class JevAdapter:
             raw={"base_url": self.base_url, "model": self.model, **(raw or {})},
         )
 
-    def _post_systemone(
+    def _post_decisions(
         self,
         *,
-        state: str,
+        state: Any,
         question_id: str,
         question: dict[str, Any],
         timeout: float = 60.0,
     ) -> dict[str, Any]:
-        url = self.systemone_url()
+        """POST native Decisions; return ``data`` when ``code == 0``."""
+        url = self.decisions_url()
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        body = {
+        body: dict[str, Any] = {
             "state": state,
-            "model": self.model or "jev-latest",
             "questions": {question_id: question},
         }
+        if self.model:
+            body["model"] = self.model
+        last_err: Exception | None = None
+        # Brief retries for transient gateway failures on the inference path.
+        attempts = 3
         with httpx.Client(timeout=timeout) as client:
-            resp = client.post(url, headers=headers, json=body)
-            resp.raise_for_status()
-            return resp.json()
+            for attempt in range(1, attempts + 1):
+                resp = client.post(url, headers=headers, json=body)
+                try:
+                    envelope = resp.json()
+                except Exception:
+                    if resp.status_code in {502, 503, 504} and attempt < attempts:
+                        last_err = RuntimeError(
+                            f"jev decisions HTTP {resp.status_code} (non-JSON gateway body)"
+                        )
+                        continue
+                    raise RuntimeError(
+                        f"jev decisions HTTP {resp.status_code} (non-JSON body)"
+                    ) from None
+                if not isinstance(envelope, dict):
+                    raise RuntimeError(
+                        f"jev decisions response not an object: {type(envelope).__name__}"
+                    )
+                code = envelope.get("code")
+                # Prefer envelope message even when HTTP status is 4xx/5xx.
+                if code is not None and code != 0:
+                    msg = envelope.get("message") or "unknown error"
+                    raise RuntimeError(f"jev decisions code={code}: {msg}")
+                if resp.is_error:
+                    if resp.status_code in {502, 503, 504} and attempt < attempts:
+                        msg = envelope.get("message")
+                        last_err = RuntimeError(
+                            f"jev decisions HTTP {resp.status_code}"
+                            + (f": {msg}" if msg else "")
+                        )
+                        continue
+                    msg = envelope.get("message")
+                    raise RuntimeError(
+                        f"jev decisions HTTP {resp.status_code}"
+                        + (f": {msg}" if msg else "")
+                    )
+                if code is None:
+                    raise RuntimeError("jev decisions response missing code")
+                data = envelope.get("data")
+                if not isinstance(data, dict):
+                    raise RuntimeError("jev decisions response missing data object")
+                return data
+        if last_err is not None:
+            raise last_err
+        raise RuntimeError("jev decisions failed with no response")
+
+    @staticmethod
+    def _state_payload(text: str) -> dict[str, str]:
+        """Wrap free text as a state object (jevai.org native Decisions)."""
+        return {"text": text or ""}
 
     def choice(
         self,
@@ -177,8 +244,8 @@ class JevAdapter:
         criteria = {lab: f"Select when the content best matches: {lab}" for lab in labels}
         qid = "q"
         try:
-            data = self._post_systemone(
-                state=text or "",
+            data = self._post_decisions(
+                state=self._state_payload(text),
                 question_id=qid,
                 question={
                     "type": "choice",
@@ -196,8 +263,8 @@ class JevAdapter:
                     task_kind=JevTaskKind.CHOICE,
                     input_id=input_id,
                     task_version=task_version,
-                    error="systemone response missing choice",
-                    raw={"response": data},
+                    error="decisions response missing choice",
+                    raw={"response": data, "code": 0},
                 )
             return JevCallResult(
                 task_id=task_id,
@@ -210,7 +277,13 @@ class JevAdapter:
                 },
                 confidence=float(confidence) if confidence is not None else None,
                 validation_status="ok",
-                raw={"model": data.get("model"), "usage": data.get("usage"), "answer": answer},
+                raw={
+                    "model": data.get("model"),
+                    "decision": data.get("decision"),
+                    "usage": data.get("usage"),
+                    "answer": answer,
+                    "code": 0,
+                },
             )
         except Exception as exc:  # noqa: BLE001 — soft-fail HTTP
             return self._http_error(
@@ -218,7 +291,7 @@ class JevAdapter:
                 task_kind=JevTaskKind.CHOICE,
                 input_id=input_id,
                 task_version=task_version,
-                error=f"systemone choice failed: {exc}",
+                error=f"decisions choice failed: {exc}",
             )
 
     def score(
@@ -240,7 +313,7 @@ class JevAdapter:
                 raise JevNotConfiguredError()
             return self._missing(task_id=task_id, task_kind=JevTaskKind.SCORE, input_id=input_id)
         lo, hi = scale or (0.0, 10.0)
-        # TypeSafe Score uses ordered level descriptions (0..n-1). Map 0–10 → 11 levels.
+        # Score uses ordered level descriptions (0..n-1). Map 0–10 → 11 levels.
         n_levels = max(2, min(11, int(hi - lo) + 1))
         criteria = levels or [
             f"Level {i}: toward {lo + i * (hi - lo) / max(n_levels - 1, 1):.1f} on the scale"
@@ -248,8 +321,8 @@ class JevAdapter:
         ]
         qid = "q"
         try:
-            data = self._post_systemone(
-                state=text or "",
+            data = self._post_decisions(
+                state=self._state_payload(text),
                 question_id=qid,
                 question={
                     "type": "score",
@@ -269,8 +342,8 @@ class JevAdapter:
                     task_kind=JevTaskKind.SCORE,
                     input_id=input_id,
                     task_version=task_version,
-                    error="systemone response missing score",
-                    raw={"response": data},
+                    error="decisions response missing score",
+                    raw={"response": data, "code": 0},
                 )
             # Map level index spectrum → [lo, hi]
             top = max(len(criteria) - 1, 1)
@@ -288,7 +361,13 @@ class JevAdapter:
                 },
                 confidence=float(confidence) if confidence is not None else None,
                 validation_status="ok",
-                raw={"model": data.get("model"), "usage": data.get("usage"), "answer": answer},
+                raw={
+                    "model": data.get("model"),
+                    "decision": data.get("decision"),
+                    "usage": data.get("usage"),
+                    "answer": answer,
+                    "code": 0,
+                },
             )
         except Exception as exc:  # noqa: BLE001
             return self._http_error(
@@ -296,7 +375,7 @@ class JevAdapter:
                 task_kind=JevTaskKind.SCORE,
                 input_id=input_id,
                 task_version=task_version,
-                error=f"systemone score failed: {exc}",
+                error=f"decisions score failed: {exc}",
             )
 
     def noul(
@@ -317,8 +396,8 @@ class JevAdapter:
             return self._missing(task_id=task_id, task_kind=JevTaskKind.NOUL, input_id=input_id)
         qid = "q"
         try:
-            data = self._post_systemone(
-                state=text or "",
+            data = self._post_decisions(
+                state=self._state_payload(text),
                 question_id=qid,
                 question={
                     "type": "noul",
@@ -339,8 +418,8 @@ class JevAdapter:
                     task_kind=JevTaskKind.NOUL,
                     input_id=input_id,
                     task_version=task_version,
-                    error="systemone response missing noul",
-                    raw={"response": data},
+                    error="decisions response missing noul",
+                    raw={"response": data, "code": 0},
                 )
             pf = float(p)
             # Mid band → UNKNOWN (missing evidence ≠ NO).
@@ -359,7 +438,13 @@ class JevAdapter:
                 confidence=abs(pf - 0.5) * 2.0,
                 validation_status="ok",
                 unknown_fields=["answer"] if label == "UNKNOWN" else [],
-                raw={"model": data.get("model"), "usage": data.get("usage"), "answer": answer},
+                raw={
+                    "model": data.get("model"),
+                    "decision": data.get("decision"),
+                    "usage": data.get("usage"),
+                    "answer": answer,
+                    "code": 0,
+                },
             )
         except Exception as exc:  # noqa: BLE001
             return self._http_error(
@@ -367,5 +452,5 @@ class JevAdapter:
                 task_kind=JevTaskKind.NOUL,
                 input_id=input_id,
                 task_version=task_version,
-                error=f"systemone noul failed: {exc}",
+                error=f"decisions noul failed: {exc}",
             )

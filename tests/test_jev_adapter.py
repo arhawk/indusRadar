@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from indusradar.jev.adapter import JevAdapter, JevNotConfiguredError, JevTaskKind
 from indusradar.jev.env_file import (
+    DEFAULT_JEV_BASE_URL,
     ENV_JEV_API_KEY,
     ENV_JEV_BASE_URL,
     ENV_JEV_MODEL,
@@ -20,7 +21,7 @@ def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
         "indusradar.jev.adapter.read_jev_env",
         lambda *_a, **_k: {
             ENV_JEV_API_KEY: "",
-            ENV_JEV_BASE_URL: "https://api.jev.ai",
+            ENV_JEV_BASE_URL: "https://www.jevai.org",
             ENV_JEV_MODEL: "",
         },
     )
@@ -29,7 +30,7 @@ def test_adapter_soft_fail_without_key(monkeypatch, tmp_path):
         _env_file=None,
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="",
-        jev_base_url="https://api.jev.ai",
+        jev_base_url="https://www.jevai.org",
         jev_model="",
     )
     adapter = JevAdapter(settings)
@@ -52,7 +53,7 @@ def test_adapter_raise_if_missing(tmp_path, monkeypatch):
         "indusradar.jev.adapter.read_jev_env",
         lambda *_a, **_k: {
             ENV_JEV_API_KEY: "",
-            ENV_JEV_BASE_URL: "https://api.jev.ai",
+            ENV_JEV_BASE_URL: "https://www.jevai.org",
             ENV_JEV_MODEL: "",
         },
     )
@@ -76,40 +77,112 @@ def test_adapter_raise_if_missing(tmp_path, monkeypatch):
 
 
 def test_adapter_http_soft_fails_on_transport_error(tmp_path, monkeypatch):
-    """Key present → real System One HTTP; transport errors soft-fail (no pipeline crash)."""
+    """Key present → real Decisions HTTP; transport errors soft-fail (no pipeline crash)."""
     settings = Settings(
         database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
         jev_api_key="test-key-not-real",
-        jev_base_url="https://api.typesafe.ai",
+        jev_base_url="https://www.jevai.org",
         jev_model="jev-latest",
     )
     adapter = JevAdapter(settings)
     assert adapter.configured
-    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
+    assert adapter.model == "typesafe-ai/jev"  # legacy alias normalized
+    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
 
     def _boom(**_kwargs):
         raise RuntimeError("simulated transport failure")
 
-    monkeypatch.setattr(adapter, "_post_systemone", _boom)
+    monkeypatch.setattr(adapter, "_post_decisions", _boom)
     result = adapter.noul(task_id="J09", input_id="e1", text="order evidence?")
     assert result.validation_status == "error"
     assert result.result is None
-    assert "systemone" in (result.error or "").lower() or "failed" in (result.error or "").lower()
+    assert "decisions" in (result.error or "").lower() or "failed" in (result.error or "").lower()
 
 
-def test_systemone_url_resolution():
+def test_decisions_url_resolution():
     settings = Settings(
         _env_file=None,
         jev_api_key="x",
-        jev_base_url="https://api.typesafe.ai",
+        jev_base_url="https://www.jevai.org",
+        jev_model="typesafe-ai/jev",
+    )
+    adapter = JevAdapter(settings)
+    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
+    adapter.base_url = "https://www.jevai.org/api/v1"
+    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
+    adapter.base_url = "https://www.jevai.org/api/v1/decisions"
+    assert adapter.decisions_url() == "https://www.jevai.org/api/v1/decisions"
+    assert DEFAULT_JEV_BASE_URL == "https://www.jevai.org"
+
+
+def test_model_alias_normalization(tmp_path):
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
+        jev_api_key="x",
+        jev_base_url="https://www.jevai.org",
+        jev_model="jev-latest",
+    )
+    assert JevAdapter(settings).model == "typesafe-ai/jev"
+
+
+def test_adapter_maps_choice_from_envelope(tmp_path, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
+        jev_api_key="test-key",
+        jev_base_url="https://www.jevai.org",
         jev_model="jev-latest",
     )
     adapter = JevAdapter(settings)
-    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
-    adapter.base_url = "https://api.typesafe.ai/v1"
-    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
-    adapter.base_url = "https://api.typesafe.ai/v1/systemone"
-    assert adapter.systemone_url() == "https://api.typesafe.ai/v1/systemone"
+
+    def _fake(**_kwargs):
+        return {
+            "decision": "ADVANCED_PACKAGING",
+            "answers": {
+                "q": {
+                    "choice": "ADVANCED_PACKAGING",
+                    "confidence": 0.91,
+                    "probabilities": {"ADVANCED_PACKAGING": 0.91, "OTHER": 0.09},
+                }
+            },
+        }
+
+    monkeypatch.setattr(adapter, "_post_decisions", _fake)
+    result = adapter.choice(
+        task_id="J01",
+        input_id="doc-1",
+        text="台积电扩产先进封装",
+        labels=["ADVANCED_PACKAGING", "OTHER", "UNKNOWN"],
+    )
+    assert result.ok
+    assert result.result["label"] == "ADVANCED_PACKAGING"
+    assert result.confidence == 0.91
+    assert result.raw.get("code") == 0
+
+
+def test_adapter_soft_fails_on_nonzero_code(tmp_path, monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite+pysqlite:///{tmp_path / 't.db'}",
+        jev_api_key="test-key",
+        jev_base_url="https://www.jevai.org",
+    )
+    adapter = JevAdapter(settings)
+
+    def _fake(**_kwargs):
+        raise RuntimeError("jev decisions code=401: unauthorized")
+
+    monkeypatch.setattr(adapter, "_post_decisions", _fake)
+    result = adapter.choice(
+        task_id="J01",
+        input_id="x",
+        text="t",
+        labels=["A", "B"],
+    )
+    assert result.validation_status == "error"
+    assert result.result is None
+    assert "code=401" in (result.error or "")
 
 
 def test_upsert_env_keys_preserves_other_lines(tmp_path, monkeypatch):

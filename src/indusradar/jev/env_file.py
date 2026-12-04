@@ -13,10 +13,10 @@ ENV_JEV_API_KEY = "JEV_API_KEY"
 ENV_JEV_BASE_URL = "JEV_BASE_URL"
 ENV_JEV_MODEL = "JEV_MODEL"
 
-# TypeSafe System One HTTP base (adapter appends /v1/systemone).
-DEFAULT_JEV_BASE_URL = "https://api.typesafe.ai"
-# Alias `jev-latest`; pin `jev-1.14.0` / `jev-1.13.0` for production.
-DEFAULT_JEV_MODEL = "jev-latest"
+# jevai.org native Decisions HTTP base (adapter appends /api/v1/decisions).
+DEFAULT_JEV_BASE_URL = "https://www.jevai.org"
+# Jev model identifier (https://www.jevai.org/docs). Alias jev-latest → this.
+DEFAULT_JEV_MODEL = "typesafe-ai/jev"
 
 
 def env_path(repo_root: Path | None = None) -> Path:

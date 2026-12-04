@@ -31,6 +31,7 @@ if _missing:
 from indusradar.db.session import get_session, init_db
 from indusradar.jev.env_file import (
     DEFAULT_JEV_BASE_URL,
+    DEFAULT_JEV_MODEL,
     ENV_JEV_API_KEY,
     ENV_JEV_BASE_URL,
     ENV_JEV_MODEL,
@@ -72,18 +73,18 @@ with st.expander(
         base_url = st.text_input(
             "JEV_BASE_URL",
             value=jev_env.get(ENV_JEV_BASE_URL) or DEFAULT_JEV_BASE_URL,
-            help="Placeholder until the real Jev install URL is confirmed.",
+            help="https://www.jevai.org (native Decisions POST /api/v1/decisions).",
         )
         model = st.text_input(
             "JEV_MODEL",
-            value=jev_env.get(ENV_JEV_MODEL) or "jev-latest",
-            help="TypeSafe/Jev: jev-latest (default) or pin jev-1.14.0 / jev-1.13.0.",
+            value=jev_env.get(ENV_JEV_MODEL) or DEFAULT_JEV_MODEL,
+            help="Jev identifier, e.g. typesafe-ai/jev (https://www.jevai.org/docs).",
         )
         submitted = st.form_submit_button("Save to local .env")
         if submitted:
             updates: dict[str, str] = {
                 ENV_JEV_BASE_URL: (base_url or DEFAULT_JEV_BASE_URL).strip(),
-                ENV_JEV_MODEL: (model or "jev-latest").strip(),
+                ENV_JEV_MODEL: (model or DEFAULT_JEV_MODEL).strip(),
             }
             if api_key.strip():
                 updates[ENV_JEV_API_KEY] = api_key.strip()
