@@ -84,7 +84,7 @@ def run_doctor(settings: Settings | None = None) -> DoctorReport:
     else:
         jev_detail = (
             "JEV_API_KEY not configured — set in .env "
-            "(viewer Settings or `indusradar configure-jev`); "
+            "(`indusradar configure-jev` / `make env`); "
             "collect/metrics still OK"
         )
     checks.append(DoctorCheck(name="jev", ok=True, detail=jev_detail))

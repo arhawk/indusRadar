@@ -42,7 +42,7 @@ class JevNotConfiguredError(RuntimeError):
             or (
                 f"{ENV_JEV_API_KEY} not configured. "
                 "Copy .env.example → .env and paste your OpenCode console API key into "
-                f"{ENV_JEV_API_KEY}, or use `indusradar configure-jev` / Streamlit Settings."
+                f"{ENV_JEV_API_KEY}, or run `indusradar configure-jev` / `make env`."
             )
         )
 

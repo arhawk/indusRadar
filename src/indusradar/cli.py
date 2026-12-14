@@ -529,7 +529,7 @@ def viewer(
     if not settings.jev_configured:
         console.print(
             "[yellow]JEV_API_KEY not configured.[/yellow] "
-            "Use the viewer Settings expander, or run: indusradar configure-jev"
+            "Run: indusradar configure-jev  (or make env)"
         )
     app_path = Path(__file__).resolve().parent / "viewer" / "app.py"
     cmd = [

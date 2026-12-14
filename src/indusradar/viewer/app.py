@@ -29,80 +29,31 @@ if _missing:
         "Reinstall with: pip install -e '.[dev]' and restart the viewer."
     )
 from indusradar.db.session import get_session, init_db
-from indusradar.jev.env_file import (
-    DEFAULT_JEV_BASE_URL,
-    DEFAULT_JEV_MODEL,
-    ENV_JEV_API_KEY,
-    ENV_JEV_BASE_URL,
-    ENV_JEV_MODEL,
-    open_env_in_editor,
-    read_jev_env,
-    upsert_env_keys,
-)
-from indusradar.reports.pdf import PdfError, discover_reports, ensure_pdf
-from indusradar.settings import REPO_ROOT, clear_settings_cache, get_settings
+from indusradar.reports.pdf import PdfError, ReportArtifacts, discover_reports, ensure_pdf
+from indusradar.reports.weekly import week_range
+from indusradar.settings import REPO_ROOT, get_settings
 from indusradar.viewer.market_core_panel import render_section2_market_core
+from indusradar.viewer.report_picker import (
+    daily_date_bounds,
+    default_daily_date,
+    default_weekly_pick_date,
+    find_daily,
+    index_by_kind,
+    resolve_weekly,
+    week_friday,
+    weekly_date_bounds,
+)
 
 st.set_page_config(page_title=BRAND, layout="wide")
 st.title(BRAND)
 st.caption(f"Local research assistant · v{__version__} · Reports")
 
 settings = get_settings()
-jev_env = read_jev_env()
-jev_ready = bool(jev_env[ENV_JEV_API_KEY] or settings.jev_configured)
-
-with st.expander(
-    "Settings · Jev API key (.env)",
-    expanded=not jev_ready,
-):
-    if jev_ready:
-        st.success("JEV_API_KEY is set locally (value never shown).")
-    else:
-        st.warning(
-            "JEV_API_KEY not configured. Collect / metrics still work; "
-            "Jev Choice / Score / Noul soft-fail until you paste a key. "
-            "Never commit `.env`."
-        )
-    with st.form("jev_env_form"):
-        api_key = st.text_input(
-            "JEV_API_KEY",
-            value="",
-            type="password",
-            help="Paste your OpenCode console API key. Leave blank to keep the current value.",
-        )
-        base_url = st.text_input(
-            "JEV_BASE_URL",
-            value=jev_env.get(ENV_JEV_BASE_URL) or DEFAULT_JEV_BASE_URL,
-            help="OpenCode Console SystemOne: https://opencode.ai/inference/systemone/v1/systemone",
-        )
-        model = st.text_input(
-            "JEV_MODEL",
-            value=jev_env.get(ENV_JEV_MODEL) or DEFAULT_JEV_MODEL,
-            help="Console model id, e.g. jev-1.13-free or jev-1.14.",
-        )
-        submitted = st.form_submit_button("Save to local .env")
-        if submitted:
-            updates: dict[str, str] = {
-                ENV_JEV_BASE_URL: (base_url or DEFAULT_JEV_BASE_URL).strip(),
-                ENV_JEV_MODEL: (model or DEFAULT_JEV_MODEL).strip(),
-            }
-            if api_key.strip():
-                updates[ENV_JEV_API_KEY] = api_key.strip()
-            path = upsert_env_keys(updates)
-            clear_settings_cache()
-            st.success(f"Wrote {', '.join(updates)} → `{path}` (gitignored).")
-            st.rerun()
-    if st.button("Open .env in editor (Mac)"):
-        ok, msg = open_env_in_editor()
-        if ok:
-            st.info(msg)
-        else:
-            st.error(msg)
-
 init_db(settings)
 
 output_root = REPO_ROOT / "output"
 reports = discover_reports(output_root)
+daily_map, weekly_map = index_by_kind(reports)
 
 with get_session(settings) as session:
     runs = session.scalars(
@@ -138,7 +89,6 @@ def _split_daily_around_section2(md_text: str) -> tuple[str, str, str]:
         return md_text, "", ""
     before = md_text[: m2.start()].rstrip()
     rest = md_text[m2.start() :]
-    # Find next ## after §2 heading
     after_heading = rest.split("\n", 1)
     heading = after_heading[0]
     body_and_rest = after_heading[1] if len(after_heading) > 1 else ""
@@ -150,16 +100,7 @@ def _split_daily_around_section2(md_text: str) -> tuple[str, str, str]:
     return before, heading, after
 
 
-if not reports:
-    st.warning(
-        "No reports in output/daily or output/weekly. "
-        "Generate with: indusradar generate-daily / generate-weekly"
-    )
-else:
-    labels = [r.label for r in reports]
-    chosen = st.selectbox("Report", labels, index=0)
-    art = next(r for r in reports if r.label == chosen)
-
+def _file_caption(art: ReportArtifacts) -> str:
     available = []
     if art.md:
         available.append("md")
@@ -167,10 +108,11 @@ else:
         available.append("docx")
     if art.pdf:
         available.append("pdf")
-    st.caption(
-        f"`{art.stem}` · files: {', '.join(available) or 'none'} · `{art.directory}`"
-    )
+    return f"`{art.stem}` · files: {', '.join(available) or 'none'} · `{art.directory}`"
 
+
+def _render_report_body(art: ReportArtifacts, runs_list: list) -> str:
+    """Render preview; return md_text for downloads."""
     md_text = ""
     if art.md and art.md.exists():
         md_text = art.md.read_text(encoding="utf-8")
@@ -180,7 +122,6 @@ else:
         trade_date = date.fromisoformat(daily_match.group(1))
         before, _heading, after = _split_daily_around_section2(md_text)
 
-        # One daily narrative: header → §2 visual market core → remaining chapters.
         if before:
             st.markdown(before)
         viz = None
@@ -209,19 +150,21 @@ else:
         with st.expander("Raw Markdown source", expanded=False):
             st.code(md_text, language="markdown")
     elif md_text:
-        # Weekly or daily without §2 marker — plain MD preview (weekly untouched).
         st.markdown(md_text)
         with st.expander("Raw Markdown source", expanded=False):
             st.code(md_text, language="markdown")
-    elif runs:
-        match = next((r for r in runs if r.report_key == art.stem), None)
+    elif runs_list:
+        match = next((r for r in runs_list if r.report_key == art.stem), None)
         if match and match.summary:
             st.info(match.summary)
         else:
             st.warning("No Markdown preview available for this report.")
     else:
         st.warning("No Markdown preview available for this report.")
+    return md_text
 
+
+def _render_downloads(art: ReportArtifacts, md_text: str) -> None:
     dl_cols = st.columns(2)
     with dl_cols[0]:
         if art.md and art.md.exists():
@@ -233,7 +176,11 @@ else:
                 key=f"dl-md-{art.stem}",
             )
         else:
-            st.button("Download Markdown", disabled=True, key=f"dl-md-disabled-{art.stem}")
+            st.button(
+                "Download Markdown",
+                disabled=True,
+                key=f"dl-md-disabled-{art.stem}",
+            )
 
     with dl_cols[1]:
         try:
@@ -248,3 +195,84 @@ else:
             )
         except PdfError as exc:
             st.error(f"PDF unavailable: {exc}")
+
+
+if not daily_map and not weekly_map:
+    st.warning(
+        "No reports in output/daily or output/weekly. "
+        "Generate with: make daily / make weekly"
+    )
+else:
+    tab_daily, tab_weekly = st.tabs(["日报", "周报"])
+
+    with tab_daily:
+        if not daily_map:
+            st.info("暂无日报。生成：`make daily`")
+        else:
+            bounds = daily_date_bounds(daily_map)
+            assert bounds is not None
+            min_d, max_d = bounds
+            default = default_daily_date(daily_map) or max_d
+            pick = st.date_input(
+                "选择交易日",
+                value=default,
+                min_value=min_d,
+                max_value=max_d,
+                key="daily_date",
+                help="有文件的日报日期范围内可选；无文件的日期会提示缺失。",
+            )
+            # Streamlit may return tuple when range mode; keep single date.
+            day = pick[0] if isinstance(pick, tuple) else pick
+            art = find_daily(daily_map, day)
+            if art is None:
+                st.warning(f"没有 {day.isoformat()} 的日报文件（daily-{day.isoformat()}）。")
+                nearby = sorted(daily_map, reverse=True)
+                st.caption("已有日报：" + "、".join(d.isoformat() for d in nearby[:12]))
+            else:
+                st.caption(_file_caption(art))
+                md_text = _render_report_body(art, runs)
+                _render_downloads(art, md_text)
+
+    with tab_weekly:
+        if not weekly_map:
+            st.info("暂无周报。生成：`make weekly`")
+        else:
+            today = date.today()
+            bounds = weekly_date_bounds(weekly_map, as_of=today)
+            default = default_weekly_pick_date(weekly_map, as_of=today)
+            if bounds is None or default is None:
+                st.info(
+                    "已有周报文件，但当周尚未到周五，暂不开放；"
+                    "周五后再看本周，或等待更早周次入库。"
+                )
+            else:
+                min_d, max_d = bounds
+                st.caption(
+                    "周报节点：周一至周五。选中该周任意一天即可；"
+                    "若还没到周五，当周不显示（可看之前周报）。"
+                )
+                pick = st.date_input(
+                    "选择周内日期",
+                    value=default,
+                    min_value=min_d,
+                    max_value=max(max_d, today),
+                    key="weekly_date",
+                )
+                day = pick[0] if isinstance(pick, tuple) else pick
+                wid, art, note = resolve_weekly(weekly_map, day, as_of=today)
+                mon, sun = week_range(wid)
+                fri = week_friday(wid)
+                st.caption(
+                    f"周次 **{wid}** · 周一 {mon.isoformat()} → 周五 {fri.isoformat()}"
+                    f"（日历周日 {sun.isoformat()}）"
+                )
+                if note:
+                    st.info(note)
+                if art is None:
+                    st.warning(f"没有可显示的周报（期望 `weekly-{wid}`）。")
+                    have = sorted(weekly_map.keys(), reverse=True)
+                    st.caption("磁盘上周报：" + "、".join(have[:12]))
+                else:
+                    st.caption(_file_caption(art))
+                    md_text = _render_report_body(art, runs)
+                    _render_downloads(art, md_text)
