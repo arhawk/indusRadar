@@ -9,6 +9,7 @@ from indusradar.db.session import get_session, init_db
 from indusradar.event_library import build_events_from_documents
 from indusradar.industry_hard import compute_industry_hard
 from indusradar.metrics import compute_daily_metrics
+from indusradar.progress import ProgressFn
 from indusradar.reports.daily import build_daily_report
 from indusradar.reports.render import write_daily_artifacts, write_weekly_artifacts
 from indusradar.reports.weekly import build_weekly_report, week_id_for
@@ -30,6 +31,7 @@ def run_daily_pipeline(
     use_llm: bool = True,
     collect: bool = True,
     rebuild_events: bool = True,
+    on_progress: ProgressFn | None = None,
 ) -> dict:
     """Collect → metrics → event library → daily report.
 
@@ -41,15 +43,27 @@ def run_daily_pipeline(
     start = day - timedelta(days=lookback_days)
     collect_report = None
     if collect:
-        collect_report = run_collect(start, day, settings=settings)
+        if on_progress:
+            on_progress(
+                "stage",
+                "collect",
+                detail=f"{start.isoformat()} → {day.isoformat()}",
+            )
+        collect_report = run_collect(
+            start, day, settings=settings, on_progress=on_progress
+        )
     init_db(settings)
     with get_session(settings) as session:
+        if on_progress:
+            on_progress("stage", "metrics", detail=day.isoformat())
         n_metrics = compute_daily_metrics(session, day)
         industry_hard = compute_industry_hard(session, day)
 
         event_build = None
         event_error = None
         if rebuild_events:
+            if on_progress:
+                on_progress("stage", "events", detail=day.isoformat())
             try:
                 event_build = build_events_from_documents(
                     session,
@@ -61,6 +75,8 @@ def run_daily_pipeline(
             except Exception as exc:  # noqa: BLE001 — never block daily on events
                 event_error = str(exc)[:300]
 
+        if on_progress:
+            on_progress("stage", "report", detail=day.isoformat())
         report = build_daily_report(session, day, settings=settings, use_llm=use_llm)
         out_dir = REPO_ROOT / "output" / "daily"
         md, docx = write_daily_artifacts(report, out_dir)
@@ -94,6 +110,8 @@ def run_daily_pipeline(
         }
     else:
         result["events"] = 0
+    if on_progress:
+        on_progress("stage", "done", detail=f"{report.report_id} → {md}")
     return result
 
 
@@ -147,12 +165,13 @@ CRON_HINT = """# indusRadar schedule / calendar hints (architecture master §15)
 # Prefer run-daily after BOTH closes (or accept partial US and regenerate).
 #
 # --- example crontab (edit paths / buffers) ---
+# Prefer make wrappers (or ./scripts/ir …). Same as: make daily / make regen / make weekly
 # Daily pipeline weekdays 18:30 Asia/Shanghai
-30 18 * * 1-5 cd ~/gh/indusRadar && . .venv/bin/activate && indusradar run-daily >> data/cron-daily.log 2>&1
+30 18 * * 1-5 cd ~/gh/indusRadar && make daily >> data/cron-daily.log 2>&1
 # Optional late US refresh (weekdays 06:30 next calendar day Asia/Shanghai ≈ US evening)
-30 6 * * 2-6 cd ~/gh/indusRadar && . .venv/bin/activate && indusradar run-daily --no-collect >> data/cron-daily-us.log 2>&1
+30 6 * * 2-6 cd ~/gh/indusRadar && make regen >> data/cron-daily-us.log 2>&1
 # Weekly Saturday 10:00 Asia/Shanghai (reuses stored bars/events; no market re-collect)
-0 10 * * 6 cd ~/gh/indusRadar && . .venv/bin/activate && indusradar run-weekly >> data/cron-weekly.log 2>&1
+0 10 * * 6 cd ~/gh/indusRadar && make weekly >> data/cron-weekly.log 2>&1
 #
 # Config mirrors: config/sources.example.yaml → schedule.*
 # Docs: docs/SCHEDULE.md

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Thin wrapper: activate local venv and run indusradar CLI.
+# Usage: ./scripts/ir doctor
+#        ./scripts/ir run-daily --date 2026-12-01
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+if [[ ! -x "$ROOT/.venv/bin/indusradar" ]]; then
+  echo "missing .venv — run: make setup" >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+source "$ROOT/.venv/bin/activate"
+exec indusradar "$@"

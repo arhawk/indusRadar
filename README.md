@@ -2,45 +2,37 @@
 
 Local research assistant for compute / semiconductor / optical-module **daily & weekly** drafts. Human review required. Not investment advice; not a trading system.
 
-## Setup
+## Quick start
 
 ```bash
 cd ~/gh/indusRadar
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env
-# Set INDUSRADAR_LLM_API_KEY for DeepSeek (same idea as GNI’s GNI_LLM_*).
-# Set JEV_API_KEY to your OpenCode Console key for SystemOne (optional; soft-fail if missing):
-# Docs: https://opencode.ai/docs/console/api/inference
-#   indusradar configure-jev          # opens .env on Mac
-#   or Streamlit viewer → Settings · Jev API key
+make setup          # venv + deps + .env
+# edit .env → INDUSRADAR_LLM_API_KEY（可选 JEV_API_KEY）
+make doctor
+make daily          # 完整日报；指定日: make daily DATE=2026-12-01
+make weekly         # 周报；指定周: make weekly WEEK=2026-W49
+make viewer         # http://127.0.0.1:8501
 ```
 
-## Full flow
+| 常用 | 说明 |
+|---|---|
+| `make help` | 列出全部封装目标 |
+| `make regen` | 不重新采集，用库内数据重出日报 |
+| `make mock` | 离线 mock + 无 LLM 日报（冒烟） |
+| `make test` | pytest |
+| `make env` | 配置 / 打开 `.env`（Jev key） |
+
+底层仍是 Typer CLI；不想用 make 时：
 
 ```bash
-indusradar doctor
-indusradar collect --date 2026-12-01 --lookback 5
-indusradar metrics --date 2026-12-01
-indusradar extract-events --date 2026-12-01
-indusradar generate-daily --date 2026-12-01
-indusradar generate-weekly --week 2026-W49
-# or one-shot:
-indusradar run-daily --date 2026-12-01
-indusradar run-weekly --week 2026-W49
-indusradar cron-hint   # crontab / calendar hints (no LaunchAgents)
-indusradar sync-index-defs  # upsert config/index_definitions.yaml → DB
-indusradar viewer      # http://127.0.0.1:8501
+./scripts/ir run-daily --date 2026-12-01
+./scripts/ir run-weekly --week 2026-W49
+./scripts/ir cron-hint
 ```
 
-Outputs: `output/daily/*.md|docx|pdf`, `output/weekly/*.md|docx|pdf`.
-Daily/weekly chapters follow `template_original/算力_半导体_光模块投研日报与周报.docx`
-(human-readable slots; missing → 暂无可靠公开数据). Macro prefers FRED CSV, with
-labeled Yahoo proxies when FRED lags/unreachable.
-Data dictionary: `docs/DATA_DICTIONARY.md`. Schedule: `docs/SCHEDULE.md`.
-Viewer **Reports** tab lists files, previews Markdown, and offers Markdown / PDF download
-(PDF via LibreOffice from DOCX when missing).
+输出：`output/daily/*.md|docx|pdf`、`output/weekly/*.md|docx|pdf`。  
+章节对齐 `template_original/算力_半导体_光模块投研日报与周报.docx`；缺数 → 暂无可靠公开数据。  
+字典：`docs/DATA_DICTIONARY.md` · 调度：`docs/SCHEDULE.md`。
 
 ## Phases
 

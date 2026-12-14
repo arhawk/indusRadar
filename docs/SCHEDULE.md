@@ -21,9 +21,11 @@ indusradar cron-hint
 
 | When | Command | Intent |
 |---|---|---|
-| Weekdays 18:30 | `indusradar run-daily` | Post–A-share close daily |
-| Tue–Sat 06:30 | `indusradar run-daily --no-collect` | Optional US refresh from stored + late bars |
-| Saturday 10:00 | `indusradar run-weekly` | Weekly from stored daily/events (no market re-collect) |
+| Weekdays 18:30 | `make daily` | Post–A-share close daily |
+| Tue–Sat 06:30 | `make regen` | Optional US refresh from stored + late bars |
+| Saturday 10:00 | `make weekly` | Weekly from stored daily/events (no market re-collect) |
+
+等价 CLI：`./scripts/ir run-daily` / `./scripts/ir run-daily --no-collect` / `./scripts/ir run-weekly`。
 
 Paths / venv in the hint are examples — edit for your machine. Logs under `data/cron-*.log`.
 

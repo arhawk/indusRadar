@@ -53,8 +53,12 @@ def collect_mock(
     trade_date: str = typer.Option(None, "--date", help="YYYY-MM-DD"),
 ) -> None:
     """Offline mock collectors."""
+    from indusradar.progress import rich_progress_printer
+
     day = _parse_day(trade_date)
-    report = run_collect(day, day, use_mock=True)
+    progress = rich_progress_printer(console)
+    progress("stage", "collect", detail=f"mock {day.isoformat()}")
+    report = run_collect(day, day, use_mock=True, on_progress=progress)
     _print_collect(report)
 
 
@@ -65,9 +69,13 @@ def collect(
     mock: bool = typer.Option(False, "--mock", help="Use mock collectors"),
 ) -> None:
     """Collect market / macro / news into SQLite (partial failures OK)."""
+    from indusradar.progress import rich_progress_printer
+
     end = _parse_day(trade_date)
     start = end - timedelta(days=lookback)
-    report = run_collect(start, end, use_mock=mock)
+    progress = rich_progress_printer(console)
+    progress("stage", "collect", detail=f"{start.isoformat()} → {end.isoformat()}")
+    report = run_collect(start, end, use_mock=mock, on_progress=progress)
     _print_collect(report)
     if not report.ok:
         raise typer.Exit(code=1)
@@ -257,14 +265,19 @@ def run_daily(
     no_events: bool = typer.Option(False, "--no-events", help="Skip event-library rebuild"),
 ) -> None:
     """Full daily pipeline: collect → metrics → build-events → report."""
+    from indusradar.progress import rich_progress_printer
+
     day = _parse_day(trade_date)
+    progress = rich_progress_printer(console)
+    console.print(f"[bold]{BRAND}[/bold] run-daily [cyan]{day}[/cyan]")
     result = run_daily_pipeline(
         day,
         use_llm=not no_llm,
         collect=not no_collect,
         rebuild_events=not no_events,
+        on_progress=progress,
     )
-    console.print(result)
+    _print_daily_summary(result)
 
 
 @app.command("run-weekly")
@@ -551,6 +564,32 @@ def _print_collect(report) -> None:
             str(r.written),
             r.error or "",
         )
+    console.print(table)
+
+
+def _print_daily_summary(result: dict) -> None:
+    """Compact end-of-run summary (progress lines already streamed)."""
+    table = Table(title=f"{BRAND} daily summary", show_header=False)
+    table.add_column("k")
+    table.add_column("v")
+    table.add_row("trade_date", str(result.get("trade_date")))
+    table.add_row("report_id", str(result.get("report_id")))
+    table.add_row("markdown", str(result.get("markdown")))
+    table.add_row("docx", str(result.get("docx")))
+    table.add_row("metrics_written", str(result.get("metrics_written")))
+    events = result.get("events")
+    if isinstance(events, dict):
+        table.add_row(
+            "events",
+            f"created={events.get('created')} updated={events.get('updated')} "
+            f"gpt_ok={events.get('gpt_ok')}",
+        )
+    if result.get("event_error"):
+        table.add_row("event_error", str(result["event_error"])[:120])
+    collect = result.get("collect") or []
+    if collect:
+        ok_n = sum(1 for r in collect if r.get("ok"))
+        table.add_row("collect", f"{ok_n}/{len(collect)} sources OK")
     console.print(table)
 
 

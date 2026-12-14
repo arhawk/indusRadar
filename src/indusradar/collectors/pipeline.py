@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Callable
-
-from datetime import timedelta
 
 from indusradar.collectors.akshare_cn import AKShareCNCollector
 from indusradar.collectors.baostock_cn import BaoStockCNCollector
@@ -33,6 +31,7 @@ from indusradar.persist import (
     upsert_market_observations,
     upsert_source_health,
 )
+from indusradar.progress import ProgressFn
 from indusradar.settings import Settings, get_settings
 
 
@@ -56,18 +55,46 @@ class CollectReport:
         return any(r.ok and r.count > 0 for r in self.results)
 
 
+class _ProgressTracker:
+    """Sequential collect step index for live CLI progress."""
+
+    def __init__(self, on_progress: ProgressFn | None) -> None:
+        self.on_progress = on_progress
+        self.index = 0
+
+    def start(self, name: str) -> int:
+        self.index += 1
+        if self.on_progress:
+            self.on_progress("collect_start", name, index=self.index)
+        return self.index
+
+    def done(self, result: CollectorResult) -> None:
+        if self.on_progress:
+            self.on_progress(
+                "collect_done",
+                result.name,
+                index=self.index,
+                ok=result.ok,
+                count=result.count,
+                written=result.written,
+                error=result.error,
+            )
+
+
 def run_collect(
     start: date,
     end: date,
     *,
     settings: Settings | None = None,
     use_mock: bool = False,
+    on_progress: ProgressFn | None = None,
 ) -> CollectReport:
     settings = settings or get_settings()
     init_db(settings)
     watchlist = load_watchlist(settings.watchlist_path)
     sources = load_sources(settings.sources_path)
     report = CollectReport(start=start, end=end)
+    progress = _ProgressTracker(on_progress)
 
     if use_mock:
         from indusradar.collectors.mock import MockMarketCollector, MockNewsCollector
@@ -78,6 +105,7 @@ def run_collect(
             lambda: MockMarketCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+            progress,
         )
         _run_one(
             report,
@@ -85,6 +113,7 @@ def run_collect(
             lambda: MockNewsCollector().collect(start, end, watchlist),
             lambda session, rows: persist_documents_with_dedupe(session, rows)["written"],
             settings,
+            progress,
         )
         return report
 
@@ -97,6 +126,7 @@ def run_collect(
             lambda: YFinanceUSCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+            progress,
         )
 
     # Close fallbacks when yfinance returns open-only / null-close stubs.
@@ -111,6 +141,7 @@ def run_collect(
             lambda: YahooChartCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+            progress,
         )
     if "eastmoney_kline_daily" in enabled:
         _run_one(
@@ -119,6 +150,7 @@ def run_collect(
             lambda: EastMoneyKlineCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+            progress,
         )
 
     # Prefer AKShare; on failure fall back to BaoStock for CN.
@@ -131,6 +163,7 @@ def run_collect(
             lambda: AKShareCNCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+            progress,
         )
         last = report.results[-1] if len(report.results) > before else None
         cn_done = bool(last and last.ok and last.count > 0)
@@ -142,6 +175,7 @@ def run_collect(
             lambda: BaoStockCNCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
+            progress,
         )
 
     # Equal-weight baskets from stored constituent closes (skip incomplete days).
@@ -157,20 +191,19 @@ def run_collect(
             written = upsert_market_observations(session, rows)
         return rows, written
 
+    progress.start("basket_equal_weight")
     try:
         basket_rows, basket_written = _basket()
-        report.results.append(
-            CollectorResult(
-                name="basket_equal_weight",
-                ok=True,
-                count=len(basket_rows),
-                written=basket_written,
-            )
+        result = CollectorResult(
+            name="basket_equal_weight",
+            ok=True,
+            count=len(basket_rows),
+            written=basket_written,
         )
     except Exception as exc:  # noqa: BLE001
-        report.results.append(
-            CollectorResult(name="basket_equal_weight", ok=False, error=str(exc)[:300])
-        )
+        result = CollectorResult(name="basket_equal_weight", ok=False, error=str(exc)[:300])
+    report.results.append(result)
+    progress.done(result)
 
     # AI equal-weight-return index (and any other equal_weight_returns baskets).
     def _return_index():
@@ -179,22 +212,21 @@ def run_collect(
             written = upsert_market_observations(session, rows)
         return rows, written
 
+    progress.start("index_equal_weight_returns")
     try:
         idx_rows, idx_written = _return_index()
-        report.results.append(
-            CollectorResult(
-                name="index_equal_weight_returns",
-                ok=True,
-                count=len(idx_rows),
-                written=idx_written,
-            )
+        result = CollectorResult(
+            name="index_equal_weight_returns",
+            ok=True,
+            count=len(idx_rows),
+            written=idx_written,
         )
     except Exception as exc:  # noqa: BLE001
-        report.results.append(
-            CollectorResult(
-                name="index_equal_weight_returns", ok=False, error=str(exc)[:300]
-            )
+        result = CollectorResult(
+            name="index_equal_weight_returns", ok=False, error=str(exc)[:300]
         )
+    report.results.append(result)
+    progress.done(result)
 
     # Macro needs a wider calendar window (yields skip weekends / publish with lag).
     macro_start = end - timedelta(days=40)
@@ -207,6 +239,7 @@ def run_collect(
             lambda: FredMacroCollector().collect(macro_start, end, watchlist),
             lambda session, rows: upsert_macro_observations(session, rows),
             settings,
+            progress,
         )
         last = report.results[-1] if len(report.results) > before else None
         fred_ok = bool(last and last.ok and last.count > 0)
@@ -218,6 +251,7 @@ def run_collect(
             lambda: YFinanceMacroCollector().collect(macro_start, end, watchlist),
             lambda session, rows: upsert_macro_observations(session, rows),
             settings,
+            progress,
         )
 
     # Northbound post-close summary (East Money history + kamt). Window = collect range.
@@ -228,6 +262,7 @@ def run_collect(
             lambda: EastMoneyHSGTCollector().collect(start, end, watchlist),
             lambda session, rows: upsert_macro_observations(session, rows),
             settings,
+            progress,
         )
 
     rss_enabled = any(
@@ -241,6 +276,7 @@ def run_collect(
             "rss_news",
             lambda: RSSNewsCollector(sources).collect_with_health(start, end, watchlist),
             settings,
+            progress,
         )
 
     # Official filings / policy / announcements / tenders — separate adapters.
@@ -252,6 +288,7 @@ def run_collect(
             "sec_edgar",
             lambda: SecFilingsCollector().collect_with_health(policy_start, end),
             settings,
+            progress,
         )
     if (
         "official_policy" in enabled
@@ -264,6 +301,7 @@ def run_collect(
             "official_policy",
             lambda: OfficialPolicyCollector().collect_with_health(policy_start, end),
             settings,
+            progress,
         )
     if "cninfo_filings" in enabled:
         _run_news_with_health(
@@ -273,6 +311,7 @@ def run_collect(
                 policy_start, end, watchlist
             ),
             settings,
+            progress,
         )
     if "ccgp_tenders" in enabled:
         _run_news_with_health(
@@ -280,6 +319,7 @@ def run_collect(
             "ccgp_tenders",
             lambda: TenderCcgpCollector().collect_documents(policy_start, end, watchlist),
             settings,
+            progress,
         )
 
     return report
@@ -290,18 +330,22 @@ def _run_news_with_health(
     name: str,
     collect_fn: Callable[[], tuple[list[Any], list[Any]]],
     settings: Settings,
+    progress: _ProgressTracker | None = None,
 ) -> None:
+    if progress:
+        progress.start(name)
     try:
         docs, health = collect_fn()
         with get_session(settings) as session:
             summary = persist_documents_with_dedupe(session, docs)
             upsert_source_health(session, health)
             written = int(summary["written"])
-        report.results.append(
-            CollectorResult(name=name, ok=True, count=len(docs), written=written)
-        )
+        result = CollectorResult(name=name, ok=True, count=len(docs), written=written)
     except Exception as exc:  # noqa: BLE001
-        report.results.append(CollectorResult(name=name, ok=False, error=str(exc)[:300]))
+        result = CollectorResult(name=name, ok=False, error=str(exc)[:300])
+    report.results.append(result)
+    if progress:
+        progress.done(result)
 
 
 def _run_one(
@@ -310,11 +354,17 @@ def _run_one(
     collect_fn: Callable[[], list[Any]],
     persist_fn: Callable,
     settings: Settings,
+    progress: _ProgressTracker | None = None,
 ) -> None:
+    if progress:
+        progress.start(name)
     try:
         rows = collect_fn()
         with get_session(settings) as session:
             written = persist_fn(session, rows)
-        report.results.append(CollectorResult(name=name, ok=True, count=len(rows), written=written))
+        result = CollectorResult(name=name, ok=True, count=len(rows), written=written)
     except Exception as exc:  # noqa: BLE001 — isolate collector failures
-        report.results.append(CollectorResult(name=name, ok=False, error=str(exc)[:300]))
+        result = CollectorResult(name=name, ok=False, error=str(exc)[:300])
+    report.results.append(result)
+    if progress:
+        progress.done(result)
