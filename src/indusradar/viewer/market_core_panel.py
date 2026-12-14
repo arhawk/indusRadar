@@ -18,25 +18,20 @@ _DOWN = "#21a366"
 _NEUTRAL = "#546e7a"
 _LEVEL_COLOR = {"强": _UP, "中": "#f9a825", "弱": _DOWN}
 
-# Compact Altair sizes — readable but not full-bleed dashboards.
-_CHART_WIDTH = 440
-_YIELD_HEIGHT = 148
-_CONST_ROW_H = 26
-_CONST_MIN_H = 72
+# Altair sizes — wide enough to read, not full-bleed.
+_CHART_WIDTH = 640
+_YIELD_HEIGHT = 220
 
 
 def _show_chart(chart: alt.Chart) -> None:
-    """Render chart at fixed compact width (not stretched to full container)."""
+    """Render chart near full report width."""
     chart = (
-        chart.configure_axis(labelFontSize=10, titleFontSize=11, labelLimit=90)
-        .configure_legend(labelFontSize=10, titleFontSize=11, orient="bottom")
-        .configure_title(fontSize=12, anchor="start")
+        chart.configure_axis(labelFontSize=11, titleFontSize=12, labelLimit=90)
+        .configure_legend(labelFontSize=11, titleFontSize=12, orient="bottom")
+        .configure_title(fontSize=13, anchor="start")
         .configure_view(strokeWidth=0)
     )
-    # Place in a narrow column so wide layouts don't inflate the plot.
-    col, _ = st.columns([0.62, 0.38])
-    with col:
-        st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, use_container_width=True)
 
 
 def render_section2_market_core(
@@ -56,19 +51,14 @@ def render_section2_market_core(
     )
 
     _region_global(regions.get("全球市场与核心标的") or {})
-    st.divider()
     _region_sentiment(regions.get("AI算力板块情绪") or {})
-    st.divider()
     _region_macro(regions.get("宏观指标") or {})
-    st.divider()
     _region_semi(
         regions.get("中美半导体指数对照")
         or regions.get("A股与海外半导体市场")  # legacy sidecar key
         or {}
     )
-    st.divider()
     _region_indices(regions.get("自建产业指数") or {})
-    st.divider()
     _region_north(regions.get("北向资金") or {})
 
 
@@ -103,9 +93,6 @@ def _region_global(block: dict[str, Any]) -> None:
         else:
             st.metric("收盘", f"{nasdaq['close']:,.2f}")
             st.markdown(_pct_html(nasdaq.get("pct_change")), unsafe_allow_html=True)
-            st.caption(
-                f"{nasdaq.get('provider')} · {nasdaq.get('trade_date')} · {nasdaq.get('timezone')}"
-            )
     with c2:
         st.markdown("**英伟达**")
         if nvda.get("status") != "ok":
@@ -115,9 +102,6 @@ def _region_global(block: dict[str, Any]) -> None:
             prev = nvda.get("prev_close")
             st.caption(f"昨收 {prev:,.2f}" if prev is not None else f"昨收 {DATA_SHORT}")
             st.markdown(_pct_html(nvda.get("pct_change")), unsafe_allow_html=True)
-            st.caption(
-                f"{nvda.get('provider')} · {nvda.get('trade_date')} · {nvda.get('timezone')}"
-            )
 
 
 def _region_sentiment(block: dict[str, Any]) -> None:
@@ -179,8 +163,8 @@ def _region_macro(block: dict[str, Any]) -> None:
                 st.caption(f"日变动 {day:+.2f}")
             else:
                 st.caption(f"日变动 {DATA_SHORT}")
-            st.caption(dollar.get("口径") or "")
-            st.caption(f"asof {dollar.get('asof')} · {dollar.get('provider')}")
+            if dollar.get("口径"):
+                st.caption(dollar["口径"])
 
     history = block.get("yield_history") or []
     if not history or block.get("history_status") != "ok":
@@ -191,10 +175,19 @@ def _region_macro(block: dict[str, Any]) -> None:
         alt.Chart(df)
         .mark_line(point=False, strokeWidth=1.5)
         .encode(
-            x=alt.X("observation_date:T", title=None),
+            x=alt.X(
+                "observation_date:T",
+                title=None,
+                axis=alt.Axis(format="%m-%d", labelAngle=0, tickCount=6),
+            ),
             y=alt.Y("value:Q", title="%", scale=alt.Scale(zero=False)),
             color=alt.Color("label:N", title=""),
-            tooltip=["observation_date:T", "label:N", "value:Q", "provider:N"],
+            tooltip=[
+                alt.Tooltip("observation_date:T", title="日期", format="%Y-%m-%d"),
+                "label:N",
+                "value:Q",
+                "provider:N",
+            ],
         )
         .properties(
             width=_CHART_WIDTH,
@@ -216,7 +209,6 @@ def _macro_card(pack: dict[str, Any], title: str) -> None:
     week = pack.get("week_change")
     st.caption(f"日变动 {day:+.2f}%" if day is not None else f"日变动 {DATA_SHORT}")
     st.caption(f"周变动 {week:+.2f}%" if week is not None else f"周变动 {DATA_SHORT}")
-    st.caption(f"asof {pack.get('asof')} · {pack.get('provider')}")
 
 
 def _diverging_pct_rows_html(rows: list[dict[str, Any]], *, title: str = "") -> str:
@@ -316,17 +308,16 @@ def _region_semi(block: dict[str, Any]) -> None:
 
 def _region_indices(block: dict[str, Any]) -> None:
     st.markdown("### 自建产业指数")
-    c1, c2 = st.columns(2)
-    with c1:
-        _index_card(block.get("光模块指数") or {})
-    with c2:
-        _index_card(block.get("AI算力指数") or {})
+    _index_card(block.get("光模块指数") or {})
+    _index_card(block.get("AI算力指数") or {})
 
 
 def _index_card(idx: dict[str, Any]) -> None:
     name = idx.get("name") or "指数"
     st.markdown(f"**{name}**")
-    st.caption(idx.get("label") or "")
+    label = idx.get("label") or ""
+    if label:
+        st.caption(label)
     data_status = idx.get("data_status")
     if data_status == "unavailable":
         st.info(DATA_SHORT)
@@ -340,47 +331,25 @@ def _index_card(idx: dict[str, Any]) -> None:
         st.metric("点位", f"{level:,.2f}" if level is not None else DATA_SHORT)
     with m2:
         st.metric("等权收益", f"{pct:+.2f}%" if pct is not None else DATA_SHORT)
-    st.caption(f"status={data_status} · {idx.get('method') or ''}")
-    constituents = [
-        c for c in (idx.get("constituents") or []) if c.get("pct_change") is not None
+    constituents = idx.get("constituents") or []
+    rows = [
+        {
+            "label": f"{c['symbol']} {c.get('name') or ''}".strip(),
+            "pct_change": c["pct_change"],
+            "close": c.get("close"),
+            "trade_date": c.get("trade_date"),
+        }
+        for c in constituents
+        if c.get("pct_change") is not None
     ]
-    missing = [
-        c for c in (idx.get("constituents") or []) if c.get("pct_change") is None
-    ]
-    if not constituents:
+    missing = [c for c in constituents if c.get("pct_change") is None]
+    if not rows:
         st.info(DATA_SHORT)
         return
-    df = pd.DataFrame(
-        {
-            "name": [f"{c['symbol']} {c.get('name') or ''}".strip() for c in constituents],
-            "pct": [c["pct_change"] for c in constituents],
-        }
+    st.markdown(
+        _diverging_pct_rows_html(rows, title="成分 · 单日涨跌幅"),
+        unsafe_allow_html=True,
     )
-    chart = (
-        alt.Chart(df)
-        .mark_bar(size=12)
-        .encode(
-            x=alt.X("pct:Q", title="涨跌幅%"),
-            y=alt.Y("name:N", sort="-x", title=""),
-            color=alt.condition(
-                alt.datum.pct >= 0,
-                alt.value(_UP),
-                alt.value(_DOWN),
-            ),
-            tooltip=["name", "pct"],
-        )
-        .properties(
-            width=int(_CHART_WIDTH * 0.85),
-            height=max(_CONST_MIN_H, _CONST_ROW_H * len(df)),
-        )
-    )
-    # Already inside a half-width column — don't nest another shrink column.
-    chart = (
-        chart.configure_axis(labelFontSize=10, titleFontSize=11, labelLimit=100)
-        .configure_title(fontSize=12, anchor="start")
-        .configure_view(strokeWidth=0)
-    )
-    st.altair_chart(chart, use_container_width=True)
     if missing:
         st.caption("缺失成分（不造假柱）：" + ", ".join(c["symbol"] for c in missing))
 
@@ -399,7 +368,6 @@ def _region_north(block: dict[str, Any]) -> None:
             st.metric("净买入(亿)", f"{block['net_yi']:+.2f}")
         else:
             st.metric("净买入", DATA_SHORT)
-        st.caption(f"net_status={net_status} · disclosure={block.get('disclosure')}")
     with c2:
         v = block.get("north_deal_yi")
         st.metric("北向成交额(亿)", f"{v:.2f}" if v is not None else DATA_SHORT)
@@ -409,7 +377,3 @@ def _region_north(block: dict[str, Any]) -> None:
     with c4:
         v = block.get("sz_deal_yi")
         st.metric("深股通(亿)", f"{v:.2f}" if v is not None else DATA_SHORT)
-    st.caption(
-        f"{block.get('provider') or ''} asof {block.get('asof') or ''} · "
-        "不以成交额估算净流入"
-    )
