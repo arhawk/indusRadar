@@ -32,6 +32,7 @@ from indusradar.db.session import get_session, init_db
 from indusradar.reports.pdf import PdfError, ReportArtifacts, discover_reports, ensure_pdf
 from indusradar.reports.weekly import week_range
 from indusradar.settings import REPO_ROOT, get_settings
+from indusradar.viewer.date_markers import inject_daily_report_underlines
 from indusradar.viewer.market_core_panel import render_section2_market_core
 from indusradar.viewer.report_picker import (
     daily_date_bounds,
@@ -219,15 +220,14 @@ else:
                 min_value=min_d,
                 max_value=max_d,
                 key="daily_date",
-                help="有文件的日报日期范围内可选；无文件的日期会提示缺失。",
+                help="日历中带红色下划线的日期表示已有日报。",
             )
-            # Streamlit may return tuple when range mode; keep single date.
+            # Mark matching days inside the native Streamlit calendar popup.
+            inject_daily_report_underlines(set(daily_map))
             day = pick[0] if isinstance(pick, tuple) else pick
             art = find_daily(daily_map, day)
             if art is None:
                 st.warning(f"没有 {day.isoformat()} 的日报文件（daily-{day.isoformat()}）。")
-                nearby = sorted(daily_map, reverse=True)
-                st.caption("已有日报：" + "、".join(d.isoformat() for d in nearby[:12]))
             else:
                 st.caption(_file_caption(art))
                 md_text = _render_report_body(art, runs)

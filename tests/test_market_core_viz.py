@@ -1,11 +1,37 @@
 """Smoke tests for daily market-core viz display helpers."""
 
-from indusradar.reports.market_core_viz import DATA_SHORT, collect_missing_from_viz
+from indusradar.reports.market_core_viz import (
+    DATA_SHORT,
+    _fmt_pct,
+    _fmt_yield,
+    collect_missing_from_viz,
+)
 from indusradar.viewer import app as viewer_app
 
 
 def test_data_short_constant():
     assert DATA_SHORT == "数据不足"
+
+
+def test_macro_yield_fmt_uses_percent_sign():
+    assert _fmt_pct(4.82) == "4.82%"
+    assert _fmt_pct(-0.03, signed=True) == "-0.03%"
+    text = _fmt_yield(
+        {
+            "status": "ok",
+            "label": "美债2Y",
+            "value": 4.82,
+            "unit": "percent",
+            "asof": "2026-12-11",
+            "provider": "yfinance_proxy",
+            "day_change": -0.03,
+            "week_change": -0.012,
+        }
+    )
+    assert "4.82%" in text
+    assert "percent" not in text
+    assert "日变动=-0.03%" in text
+    assert "周变动=-0.01%" in text
 
 
 def test_daily_md_splits_around_section2():

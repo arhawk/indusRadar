@@ -166,9 +166,15 @@ def _region_macro(block: dict[str, Any]) -> None:
             st.info(DATA_SHORT)
         else:
             st.markdown("**美元指数**")
-            st.metric("点位", f"{dollar['value']:.4f}")
+            value = dollar["value"]
+            st.metric("点位", f"{value:.2f}")
             day = dollar.get("day_change")
-            st.caption(f"日变动 {day:+.4f}" if day is not None else f"日变动 {DATA_SHORT}")
+            if day is not None and value:
+                st.caption(f"日变动 {day:+.2f} ({day / value * 100:+.2f}%)")
+            elif day is not None:
+                st.caption(f"日变动 {day:+.2f}")
+            else:
+                st.caption(f"日变动 {DATA_SHORT}")
             st.caption(dollar.get("口径") or "")
             st.caption(f"asof {dollar.get('asof')} · {dollar.get('provider')}")
 
@@ -200,11 +206,12 @@ def _macro_card(pack: dict[str, Any], title: str) -> None:
     if pack.get("status") != "ok":
         st.info(DATA_SHORT)
         return
-    st.metric("当前", f"{pack['value']:.4f} {pack.get('unit') or ''}")
+    # Yields are percent points — show as 4.82% (not "4.8200 percent").
+    st.metric("当前", f"{pack['value']:.2f}%")
     day = pack.get("day_change")
     week = pack.get("week_change")
-    st.caption(f"日变动 {day:+.4f}" if day is not None else f"日变动 {DATA_SHORT}")
-    st.caption(f"周变动 {week:+.4f}" if week is not None else f"周变动 {DATA_SHORT}")
+    st.caption(f"日变动 {day:+.2f}%" if day is not None else f"日变动 {DATA_SHORT}")
+    st.caption(f"周变动 {week:+.2f}%" if week is not None else f"周变动 {DATA_SHORT}")
     st.caption(f"asof {pack.get('asof')} · {pack.get('provider')}")
 
 

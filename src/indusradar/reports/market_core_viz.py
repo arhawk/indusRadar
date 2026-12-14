@@ -536,15 +536,22 @@ def _fmt_sentiment(s: dict[str, Any]) -> str:
     )
 
 
+def _fmt_pct(value: float | None, *, digits: int = 2, signed: bool = False) -> str:
+    """Compact percent text (yields already stored as percent points)."""
+    if value is None:
+        return DATA_SHORT
+    if signed:
+        return f"{value:+.{digits}f}%"
+    return f"{value:.{digits}f}%"
+
+
 def _fmt_yield(pack: dict[str, Any]) -> str:
     if pack.get("status") != "ok":
         return DATA_SHORT
-    day = pack.get("day_change")
-    week = pack.get("week_change")
-    day_s = f"{day:+.4f}" if day is not None else DATA_SHORT
-    week_s = f"{week:+.4f}" if week is not None else DATA_SHORT
+    day_s = _fmt_pct(pack.get("day_change"), signed=True)
+    week_s = _fmt_pct(pack.get("week_change"), signed=True)
     return (
-        f"{pack['label']}={pack['value']} {pack['unit']} | asof={pack['asof']} | "
+        f"{pack['label']}={_fmt_pct(pack.get('value'))} | asof={pack['asof']} | "
         f"日变动={day_s} | 周变动={week_s} | {pack['provider']}"
     )
 
@@ -552,10 +559,17 @@ def _fmt_yield(pack: dict[str, Any]) -> str:
 def _fmt_dollar(pack: dict[str, Any]) -> str:
     if pack.get("status") != "ok":
         return DATA_SHORT
+    value = pack.get("value")
     day = pack.get("day_change")
-    day_s = f"{day:+.4f}" if day is not None else DATA_SHORT
+    value_s = f"{value:.2f}" if value is not None else DATA_SHORT
+    if day is not None and value not in (None, 0):
+        day_s = f"{day:+.2f} ({day / value * 100:+.2f}%)"
+    elif day is not None:
+        day_s = f"{day:+.2f}"
+    else:
+        day_s = DATA_SHORT
     return (
-        f"value={pack['value']} | 日变动={day_s} | 口径={pack['口径']} | "
+        f"value={value_s} | 日变动={day_s} | 口径={pack['口径']} | "
         f"asof={pack['asof']} | {pack['provider']}"
     )
 
@@ -584,8 +598,8 @@ def _fmt_yield_history(macro: dict[str, Any]) -> str:
     for d in dates:
         y2 = by_date[d].get("2Y")
         y10 = by_date[d].get("10Y")
-        y2_s = f"{y2:.2f}" if y2 is not None else DATA_SHORT
-        y10_s = f"{y10:.2f}" if y10 is not None else DATA_SHORT
+        y2_s = _fmt_pct(y2) if y2 is not None else DATA_SHORT
+        y10_s = _fmt_pct(y10) if y10 is not None else DATA_SHORT
         parts.append(f"{d}: 2Y={y2_s} / 10Y={y10_s}")
     return "真实历史（近点）｜ " + "； ".join(parts)
 

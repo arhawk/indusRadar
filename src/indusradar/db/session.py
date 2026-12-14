@@ -90,6 +90,9 @@ def get_engine(settings: Settings | None = None, *, url: str | None = None) -> E
     def _fk_on(dbapi_conn, _connection_record):  # type: ignore[no-untyped-def]
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        # Concurrent viewer + CLI: WAL allows readers during a writer wait.
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=60000")
         cursor.close()
 
     if url is None:
