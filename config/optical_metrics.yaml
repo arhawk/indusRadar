@@ -1,0 +1,152 @@
+# Optical-module hard metrics口径 (daily MVP + round-2 quality).
+methodology_version: "1.2"
+
+quote:
+  field_id: optical_800g_quote
+  product_hints: ["800G", "800g", "800 Gbps"]
+  group_keys: ["product_spec", "channel", "volume_bucket"]
+  channels: ["spot", "contract", "asp_press", "unknown"]
+  volume_buckets: ["sample", "volume", "unknown"]
+  expected_sources: ["optical_quote", "rss_news"]
+  attempted_sources:
+    - name: TrendForce Press Center
+      url: https://www.trendforce.com/presscenter
+      note: 公开新闻偶有 ASP；无稳定免费日频序列
+    - name: LightCounting / vendor IR
+      url: https://www.lightcounting.com/
+      note: 完整价格库通常订阅制；未接入付费源
+
+capex:
+  companies:
+    - ticker: MSFT
+      name: Microsoft
+    - ticker: AMZN
+      name: Amazon
+    - ticker: GOOGL
+      name: Alphabet
+    - ticker: META
+      name: Meta
+  metric_kinds: ["total_capex", "ai_capex", "guidance_total", "guidance_ai"]
+  currency_default: USD
+  unit_default: USD_billions
+  expected_sources: ["sec_edgar", "company_ir"]
+  # Reject unlabeled scale (no million/billion) — do not default to billion.
+  require_explicit_scale: true
+  # ~6 quarters of 10-Q/10-K history for YoY/QoQ priors.
+  capex_lookback_days: 550
+  default_definition: "cash capital expenditures (PPE); finance leases unknown unless disclosed"
+
+orders_1p6t:
+  keywords:
+    - "1.6T"
+    - "1.6t"
+    - "1.6 T"
+    - "1600G"
+    - "sampling"
+    - "qualification"
+    - "shipment"
+    - "mass production"
+    - "customer validation"
+    - "送样"
+    - "认证"
+    - "客户验证"
+    - "小批量"
+    - "量产"
+    - "出货"
+    - "长协"
+    - "订单"
+  # Require at least one product-route term AND one stage/order term for combo hits.
+  product_route_keywords:
+    - "1.6T"
+    - "1.6t"
+    - "1.6 T"
+    - "1600G"
+    - "800G"
+    - "光模块"
+    - "optical module"
+    - "CPO"
+    - "硅光"
+  stage_keywords:
+    - "sampling"
+    - "qualification"
+    - "shipment"
+    - "mass production"
+    - "customer validation"
+    - "送样"
+    - "认证"
+    - "客户验证"
+    - "小批量"
+    - "量产"
+    - "出货"
+    - "订单"
+    - "长协"
+  company_keywords:
+    - "中际旭创"
+    - "新易盛"
+    - "光迅"
+    - "天孚"
+    - "太辰光"
+    - "Innolight"
+    - "Eoptolink"
+    - "Accelink"
+    - "Coherent"
+    - "Lumentum"
+    - "NVIDIA"
+    - "微软"
+    - "Microsoft"
+    - "谷歌"
+    - "Google"
+    - "Meta"
+    - "AWS"
+    - "Amazon"
+  event_types: ["ORDER", "CONTRACT", "BID_WINNING", "CUSTOMER_VALIDATION"]
+  topics: ["OPTICAL_MODULE", "OPTICAL_CHIP", "optical"]
+  amount_required_for_sum: true
+  expected_sources: ["rss_news", "cninfo_filings", "company_ir", "sec_edgar"]
+  lookback_days: 14
+
+cut_order:
+  event_types: ["CUT_ORDER", "DELAY"]
+  windows_hours: [24, 168, 720]
+  incomplete_status: PARTIAL
+  keywords:
+    - "砍单"
+    - "cut order"
+    - "cancel order"
+    - "order cut"
+    - "延期"
+    - "delay"
+    - "push out"
+    - "pushout"
+    - "推迟交付"
+    - "交货延期"
+  expected_sources: ["rss_news", "cninfo_filings", "sec_edgar", "company_ir", "official_policy"]
+
+company_ir:
+  feeds:
+    - ticker: MSFT
+      name: Microsoft
+      url: https://news.microsoft.com/source/feed/
+    - ticker: AMZN
+      name: Amazon
+      url: https://press.aboutamazon.com/rss/news-releases.xml
+    - ticker: GOOGL
+      name: Alphabet
+      url: https://abc.xyz/investor/news/rss/
+    - ticker: META
+      name: Meta
+      url: https://about.fb.com/news/feed/
+
+sec_excerpt:
+  max_chars: 24000
+  prefer_keywords:
+    - cash capital expenditures
+    - capital expenditure
+    - capital expenditures
+    - CapEx
+    - additions to property and equipment
+    - purchases of property and equipment
+    - statements of cash flows
+    - property and equipment
+    - data center
+    - finance lease

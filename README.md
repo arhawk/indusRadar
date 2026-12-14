@@ -46,8 +46,20 @@ make viewer         # http://127.0.0.1:8501
 | 2 Metrics + DeepSeek events + quality gates | Done |
 | 3 Daily DOCX/Markdown | Done (template slots; missing ≠ LLM fill) |
 | 4 Weekly + cron hint | Done |
-| Master Phase 3 Jev J01–J10 | Not started (adapter stub only) |
-| P2 cninfo / CCGP / paid price DBs | Not started (testing/disabled) |
+| Master Phase 3 Jev J01–J10 | Done (registry + adapter; soft-fail without key) |
+| P2 cninfo / CCGP | Done (enabled/testing in sources) |
+| Optical metrics MVP (800G / 1.6T / CapEx / 砍单窗口) | Done — see `config/optical_metrics.yaml`, `docs/OPTICAL_METRICS_MVP_TEST_REPORT.md` |
+
+## Optical metrics MVP
+
+Daily §3「光模块」四问由 Python 计算 + 事件库回答（GPT/DeepSeek 不写原始数）：
+
+1. 公开报价有没有变化？→ `optical_price_observations` / `optical_800g_quote`
+2. 有没有新的订单或客户验证证据？→ 1.6T 事件窗口（确认/媒体/传闻）
+3. 海外 CapEx 指引有没有变化？→ `capex_observations` + CapEx 事件
+4. 有没有新增砍单或延期证据？→ 24h/7d/30d；采集失败 → `INCOMPLETE`（不是 NOT_FOUND）
+
+Collectors: `company_ir`, `optical_quote`, extended `sec_edgar` excerpts. Keys: `INDUSRADAR_LLM_API_KEY`, `JEV_API_KEY`.
 
 ## Boundaries
 

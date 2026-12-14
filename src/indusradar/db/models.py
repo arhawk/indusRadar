@@ -437,3 +437,127 @@ class CalculatedMetricRow(Base):
     data_status: Mapped[str] = mapped_column(String(32), nullable=False)
     # available | partial | unavailable | NOT_AVAILABLE
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OpticalPriceObservationRow(Base):
+    """Explicit optical module quote points from public text (never invented)."""
+
+    __tablename__ = "optical_price_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "product_spec",
+            "channel",
+            "volume_bucket",
+            "quote_date",
+            "source_id",
+            "document_id",
+            name="uq_optical_price",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    metric_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    product_spec: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel: Mapped[str] = mapped_column(String(64), nullable=False, default="unknown")
+    volume_bucket: Mapped[str] = mapped_column(String(64), nullable=False, default="unknown")
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    currency: Mapped[str] = mapped_column(String(16), nullable=False, default="USD")
+    unit: Mapped[str] = mapped_column(String(64), nullable=False, default="USD/module")
+    quote_date: Mapped[date] = mapped_column(Date, nullable=False)
+    previous_price: Mapped[float | None] = mapped_column(Float)
+    price_change: Mapped[float | None] = mapped_column(Float)
+    price_change_pct: Mapped[float | None] = mapped_column(Float)
+    quote_quality: Mapped[str | None] = mapped_column(String(64))
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    document_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    source_url: Mapped[str | None] = mapped_column(String(1024))
+    methodology_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False, default="available")
+    notes: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class CapexObservationRow(Base):
+    """Cloud-vendor CapEx actuals / guidance extracted from SEC/IR documents."""
+
+    __tablename__ = "capex_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "ticker",
+            "period",
+            "metric_kind",
+            "source_id",
+            "document_id",
+            name="uq_capex_obs",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    metric_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ticker: Mapped[str] = mapped_column(String(16), nullable=False)
+    company: Mapped[str | None] = mapped_column(String(128))
+    period: Mapped[str] = mapped_column(String(32), nullable=False)
+    # e.g. 2025Q1 | FY2025 | guidance_2025
+    metric_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    # total_capex | ai_capex | guidance_total | guidance_ai
+    value: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(64), nullable=False, default="USD_billions")
+    currency: Mapped[str] = mapped_column(String(16), nullable=False, default="USD")
+    yoy_change: Mapped[float | None] = mapped_column(Float)
+    qoq_change: Mapped[float | None] = mapped_column(Float)
+    management_guidance: Mapped[str | None] = mapped_column(Text)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    document_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    source_url: Mapped[str | None] = mapped_column(String(1024))
+    evidence_grade: Mapped[str | None] = mapped_column(String(8))
+    methodology_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Round-2 quality fields
+    period_type: Mapped[str | None] = mapped_column(String(16))
+    # quarter | annual | unknown
+    fiscal_period: Mapped[str | None] = mapped_column(String(32))
+    capex_definition: Mapped[str | None] = mapped_column(String(128))
+    reported_value: Mapped[float | None] = mapped_column(Float)
+    reported_unit: Mapped[str | None] = mapped_column(String(32))
+    source_document_id: Mapped[str | None] = mapped_column(String(64))
+    source_excerpt: Mapped[str | None] = mapped_column(Text)
+    extraction_method: Mapped[str | None] = mapped_column(String(64))
+    change_status: Mapped[str | None] = mapped_column(String(32))
+    # CHANGED | UNCHANGED | UNDETERMINED | INVALID_COMPARISON
+    includes_finance_leases: Mapped[str | None] = mapped_column(String(16))
+    # yes | no | unknown
+    # Round-4 semantic governance
+    account_label_raw: Mapped[str | None] = mapped_column(String(256))
+    # Original line-item / phrase from source text
+    account_type: Mapped[str | None] = mapped_column(String(32))
+    # CASH_CAPEX | LEASE_ADDITIONS | PPE_ACCOUNTS_PAYABLE | DEPRECIATION_EXPENSE |
+    # CAPEX_GUIDANCE | AI_SPECIFIC_CAPEX | OTHER | UNKNOWN
+    verification_status: Mapped[str | None] = mapped_column(String(32))
+    # VERIFIED | UNVERIFIED | INVALID | UNKNOWN
+    evidence_status: Mapped[str | None] = mapped_column(String(32))
+    # AVAILABLE | NOT_FOUND | UNKNOWN | CONFLICTED
+
+
+class CollectionQualityRunRow(Base):
+    """Per-pipeline collection/quality snapshot for daily optical metrics."""
+
+    __tablename__ = "collection_quality_runs"
+    __table_args__ = (
+        UniqueConstraint("pipeline", "as_of_date", "run_id", name="uq_collection_quality"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pipeline: Mapped[str] = mapped_column(String(64), nullable=False)
+    as_of_date: Mapped[str] = mapped_column(String(16), nullable=False)
+    run_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    report_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    data_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    collection_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    missing_reason: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

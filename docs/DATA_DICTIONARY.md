@@ -58,10 +58,47 @@ Mirrored metric: `board_sentiment_median:ai_compute_sample` in `calculated_metri
 
 | `field_id` | When available | Else |
 |---|---|---|
-| `optical_800g_quote` | Verified public quote | `NOT_AVAILABLE` |
+| `optical_800g_quote` | Verified public quote (also mirrored from `optical_price_observations`) | `NOT_AVAILABLE` |
 | `hbm3e_spot_price` | Verified public quote | `NOT_AVAILABLE` |
 | `domestic_equipment_tender_amount` | Parsed award amount | `NOT_AVAILABLE` |
 | packaging / utilization fields | Verified public | `NOT_AVAILABLE` |
+
+## Optical price observations (`optical_price_observations`)
+
+Explicit 800G (etc.) prices parsed from free public text only.
+
+| Column | Meaning |
+|---|---|
+| `product_spec` / `channel` / `volume_bucket` | Comparability group — never cross-average |
+| `price` / `currency` / `unit` | Stated quote |
+| `previous_price` / `price_change_pct` | Only vs prior row in the **same** group |
+| `document_id` | `raw_documents.content_hash` |
+| `methodology_version` | From `config/optical_metrics.yaml` |
+| `data_status` | `available` when a number was extracted |
+
+## CapEx observations (`capex_observations`)
+
+Cloud-vendor CapEx actuals / guidance from SEC/IR document text.
+
+| Column | Meaning |
+|---|---|
+| `ticker` / `period` / `metric_kind` | Company × fiscal period × total/ai/guidance |
+| `value` | USD billions when labeled in source text; else null |
+| `yoy_change` / `qoq_change` | Python % vs prior stored period; null if missing |
+| `document_id` | Source `content_hash` — models never overwrite raw docs |
+
+## Optical daily slots (four questions)
+
+| Slot | Answer shape |
+|---|---|
+| 800G最新报价变动 | `pages_scanned` / `numeric_quote_count` / `valid_quote_count`; `change_status=UNDETERMINED` without continuous comparable series; `missing_reason` on `NOT_AVAILABLE` |
+| 1.6T订单传闻/实锤 | combo keywords + `search` meta; statuses `NOT_FOUND`/`PARTIAL`/`ERROR`/`UNKNOWN`/`available` |
+| 海外大厂资本开支传闻 | CapEx with `period_type`/`reported_unit`/`change_status`; missing compare period → `UNDETERMINED` (never `changed=False`) |
+| 砍单/延期传闻（有/无） | `collection_run` + 24h/7d/30d; `NOT_FOUND` only when `collection_status=COMPLETE` |
+
+## Collection quality runs (`collection_quality_runs`)
+
+Per-pipeline snapshot: `sources_expected/succeeded`, `documents_*`, `records_parsed/rejected`, `data_status`, `collection_status`, `missing_reason`.
 
 ## Risk scores (daily outline)
 

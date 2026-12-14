@@ -339,7 +339,10 @@ def compute_industry_hard(
     *,
     lookback_days: int = 90,
 ) -> dict[str, int]:
-    """Extract tender awards from stored docs + write NOT_AVAILABLE status rows."""
+    """Extract tender awards from stored docs + write NOT_AVAILABLE status rows.
+
+    Also runs optical-metrics (800G quotes + CapEx) from stored SEC/IR/news docs.
+    """
     start = as_of - timedelta(days=lookback_days)
     docs = list(
         session.scalars(
@@ -359,14 +362,24 @@ def compute_industry_hard(
         if start <= day <= as_of:
             windowed.append(d)
     tender_obs = observations_from_tender_docs(windowed)
-    status_obs = status_rows_for_unavailable(as_of)
+    # Optical 800G status is owned by optical_metrics.pipeline (avoid double write).
+    status_obs = [
+        o for o in status_rows_for_unavailable(as_of) if o.field_id != FIELD_OPTICAL_800G
+    ]
     n_tender = upsert_industry_hard(session, tender_obs)
     n_status = upsert_industry_hard(session, status_obs)
+    from indusradar.optical_metrics.pipeline import compute_optical_metrics
+
+    optical = compute_optical_metrics(session, as_of, lookback_days=max(lookback_days, 120))
     return {
         "tender_docs_scanned": len(windowed),
         "tender_observations": len(tender_obs),
         "tender_written": n_tender,
         "status_written": n_status,
+        "optical_quotes_parsed": int(optical.get("quotes_parsed") or 0),
+        "optical_quotes_written": int(optical.get("quotes_written") or 0),
+        "capex_written": int(optical.get("capex_written") or 0),
+        "optical_hard_written": int(optical.get("hard_written") or 0),
     }
 
 
@@ -460,6 +473,65 @@ def hard_field_slot(
         start = end - timedelta(days=7)
         return tender_amount_slot(session, start=start, end=end, field_id=field_id)
 
+    if field_id == FIELD_OPTICAL_800G:
+        from indusradar.db.models import CollectionQualityRunRow, OpticalPriceObservationRow
+
+        qrow = session.scalar(
+            select(OpticalPriceObservationRow)
+            .where(
+                OpticalPriceObservationRow.data_status == "available",
+                OpticalPriceObservationRow.is_mock.is_(False),
+            )
+            .order_by(OpticalPriceObservationRow.quote_date.desc())
+            .limit(1)
+        )
+        qmeta: dict[str, Any] = {}
+        qrun = session.scalar(
+            select(CollectionQualityRunRow)
+            .where(CollectionQualityRunRow.pipeline == "optical_800g_quote")
+            .order_by(CollectionQualityRunRow.fetched_at.desc())
+            .limit(1)
+        )
+        if qrun:
+            try:
+                qmeta = json.loads(qrun.report_json or "{}")
+            except json.JSONDecodeError:
+                qmeta = {}
+        extras = qmeta.get("extras") or {}
+        if qrow is not None:
+            has_series = qrow.price_change_pct is not None and qrow.previous_price is not None
+            change_status = "CHANGED" if has_series else "UNDETERMINED"
+            ch = (
+                f" 较前值 {qrow.price_change_pct:+.2f}%"
+                if has_series
+                else "（无连续可比报价，不计算涨跌幅；change_status=UNDETERMINED）"
+            )
+            return {
+                "value": qrow.price,
+                "status": "available",
+                "display": (
+                    f"{qrow.product_spec} {qrow.price} {qrow.unit} "
+                    f"({qrow.channel}/{qrow.volume_bucket}) @ {qrow.quote_date.isoformat()}"
+                    f"{ch}"
+                ),
+                "field": field_id,
+                "unit": qrow.unit,
+                "currency": qrow.currency,
+                "quote_date": qrow.quote_date.isoformat(),
+                "source": qrow.source_id,
+                "source_url": qrow.source_url,
+                "product_spec": qrow.product_spec,
+                "quote_quality": qrow.quote_quality,
+                "price_change_pct": qrow.price_change_pct if has_series else None,
+                "change_status": change_status,
+                "document_id": qrow.document_id,
+                "pages_scanned": extras.get("pages_scanned"),
+                "numeric_quote_count": extras.get("numeric_quote_count"),
+                "valid_quote_count": extras.get("valid_quote_count"),
+                "note": qrow.notes,
+                "quality": qmeta or None,
+            }
+
     row = session.scalar(
         select(IndustryHardObservationRow)
         .where(
@@ -487,6 +559,7 @@ def hard_field_slot(
             "product_spec": row.product_spec,
             "quote_quality": row.quote_quality,
             "note": row.notes,
+            "change_status": "UNDETERMINED",
         }
 
     status_row = session.scalar(
@@ -505,11 +578,55 @@ def hard_field_slot(
             attempted = meta.get("attempted_sources") or attempted
         except json.JSONDecodeError:
             pass
+    missing = None
+    quality = None
+    pages = numeric = valid = None
+    if field_id == FIELD_OPTICAL_800G:
+        from indusradar.db.models import CollectionQualityRunRow
+
+        qrun = session.scalar(
+            select(CollectionQualityRunRow)
+            .where(CollectionQualityRunRow.pipeline == "optical_800g_quote")
+            .order_by(CollectionQualityRunRow.fetched_at.desc())
+            .limit(1)
+        )
+        if qrun:
+            try:
+                quality = json.loads(qrun.report_json or "{}")
+            except json.JSONDecodeError:
+                quality = {}
+            missing = quality.get("missing_reason") or qrun.missing_reason
+            extras = quality.get("extras") or {}
+            pages = extras.get("pages_scanned")
+            numeric = extras.get("numeric_quote_count")
+            valid = extras.get("valid_quote_count")
+        if status_row is not None:
+            try:
+                meta = json.loads(status_row.metadata_json or "{}")
+                missing = missing or meta.get("missing_reason")
+                pages = pages if pages is not None else meta.get("pages_scanned")
+                numeric = numeric if numeric is not None else meta.get("numeric_quote_count")
+                valid = valid if valid is not None else meta.get("valid_quote_count")
+            except json.JSONDecodeError:
+                pass
+    coll = (quality or {}).get("collection_status") if isinstance(quality, dict) else None
+    evidence = "NOT_FOUND" if coll == "COMPLETE" and (valid == 0 or valid is None) else "UNKNOWN"
+    if pages and pages > 0 and (valid == 0 or valid is None):
+        evidence = "NOT_FOUND" if coll == "COMPLETE" else "UNKNOWN"
     return {
         "value": None,
         "status": NOT_AVAILABLE,
+        "data_status": NOT_AVAILABLE,
+        "collection_status": coll or "UNKNOWN",
+        "evidence_status": evidence,
         "display": NOT_AVAILABLE_ZH,
         "field": field_id,
-        "note": "无结构化公开报价/披露入库，禁止用模型编造",
+        "note": missing or "无结构化公开报价/披露入库，禁止用模型编造；采集成功≠存在有效报价",
+        "missing_reason": missing,
+        "pages_scanned": pages,
+        "numeric_quote_count": numeric,
+        "valid_quote_count": valid,
+        "change_status": "UNDETERMINED",
         "attempted_sources": attempted,
+        "quality": quality,
     }

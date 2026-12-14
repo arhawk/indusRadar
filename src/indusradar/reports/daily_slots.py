@@ -128,12 +128,55 @@ def industry_section(
     as_of: date | None = None,
 ) -> dict[str, Any]:
     """§3 industry slots — hard numbers from industry_hard; else NOT_AVAILABLE."""
+    from indusradar.optical_metrics.capex_calc import capex_slot
+    from indusradar.optical_metrics.cut_order_windows import cut_order_window_slot
+    from indusradar.optical_metrics.orders_1p6t import orders_1p6t_slot
+
     day = as_of or date.today()
     cut_hits = pick_event_rows(
         rows,
         keywords=("砍单", "延期", "cut order", "delay", "取消订单"),
         event_types={"CUT_ORDER", "DELAY"},
     )
+    quote_slot = hard_field_slot(session, FIELD_OPTICAL_800G, as_of=day)
+    orders_slot = orders_1p6t_slot(session, as_of=day)
+    # CapEx structured slot + event narrative for guidance chatter.
+    capex_struct = capex_slot(session, as_of=day.isoformat())
+    capex_events = format_event_hits(
+        session,
+        pick_event_rows(
+            rows,
+            topics={"AI_CAPEX", "ai_compute"},
+            keywords=("资本开支", "capex", "资本支出", "云厂商"),
+            event_types={"CAPEX", "MANAGEMENT_GUIDANCE", "FINANCIAL_RESULT"},
+        ),
+    )
+    # Formal / pending / anomaly as independent zone payloads for render (round-6).
+    anomaly = capex_struct.get("anomaly_review") or []
+    pending = capex_struct.get("pending_verification") or []
+    formal_items = capex_struct.get("items") or []
+    capex_display: Any = {
+        **capex_struct,
+        "events": capex_events,
+        "zones": {
+            "formal": formal_items,
+            "pending": pending,
+            "anomaly": anomaly,
+        },
+        # Keep a one-line display for legacy consumers; render prefers zones.
+        "display": (
+            f"正式{len(formal_items)}/待核验{len(pending)}/异常{len(anomaly)}"
+            + (f" | 事件线索: {capex_events}" if isinstance(capex_events, str) and capex_events else "")
+        ),
+    }
+    cut_slot = cut_order_window_slot(session, as_of=day)
+    # Narrative event hits may enrich display but must not override PARTIAL/ERROR/NOT_FOUND.
+    if cut_hits and cut_slot.get("status") in {"NOT_FOUND", "available"}:
+        cut_slot = {
+            **cut_slot,
+            "event_hits": format_event_hits(session, cut_hits),
+        }
+
     tender = tender_amount_slot(
         session,
         start=day - timedelta(days=7),
@@ -152,30 +195,10 @@ def industry_section(
     )
     return {
         "光模块": {
-            "800G最新报价变动": hard_field_slot(session, FIELD_OPTICAL_800G, as_of=day),
-            "1.6T订单传闻/实锤": format_event_hits(
-                session,
-                pick_event_rows(
-                    rows,
-                    topics={"OPTICAL_MODULE", "OPTICAL_CHIP", "optical"},
-                    keywords=("1.6t", "800g", "光模块", "光芯片", "cpo", "订单"),
-                    event_types={"ORDER", "CONTRACT", "BID_WINNING", "CUSTOMER_VALIDATION"},
-                ),
-            ),
-            "海外大厂资本开支传闻": format_event_hits(
-                session,
-                pick_event_rows(
-                    rows,
-                    topics={"AI_CAPEX", "ai_compute"},
-                    keywords=("资本开支", "capex", "资本支出", "云厂商"),
-                    event_types={"CAPEX", "MANAGEMENT_GUIDANCE", "FINANCIAL_RESULT"},
-                ),
-            ),
-            "砍单/延期传闻（有/无）": (
-                format_event_hits(session, cut_hits)
-                if cut_hits
-                else "无窗口内公开砍单/延期事件（不等于确认无风险）"
-            ),
+            "800G最新报价变动": quote_slot,
+            "1.6T订单传闻/实锤": orders_slot,
+            "海外大厂资本开支传闻": capex_display,
+            "砍单/延期传闻（有/无）": cut_slot,
         },
         "HBM/存储": {
             "HBM3E现货价格波动": hard_field_slot(session, FIELD_HBM3E, as_of=day),

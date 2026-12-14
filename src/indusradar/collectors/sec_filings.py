@@ -1,9 +1,13 @@
-"""SEC EDGAR submissions metadata — free API, requires identifiable User-Agent."""
+"""SEC EDGAR submissions metadata + primary-document text excerpts.
+
+Free API; requires identifiable User-Agent (SEC Fair Access).
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import date, datetime, timezone
 
 import httpx
@@ -12,6 +16,7 @@ from indusradar.collectors.base import Collector
 from indusradar.collectors.documents import DOC_TYPE_ANNOUNCEMENT, DocumentAdapter
 from indusradar.collectors.health import SourceHealth
 from indusradar.config_loader import WatchlistConfig
+from indusradar.optical_metrics.config import load_optical_metrics_config
 from indusradar.schemas import NewsDocument
 
 # Watchlist tickers we care about for CapEx / filings context.
@@ -19,6 +24,9 @@ DEFAULT_TICKERS = ("NVDA", "MSFT", "AMZN", "GOOGL", "META", "AMD", "AVGO")
 
 # SEC Fair Access: identifiable product + contact email required.
 SEC_UA = "indusRadar research bot contact@example.com"
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
 
 
 class SecFilingsCollector(Collector[NewsDocument], DocumentAdapter):
@@ -155,17 +163,24 @@ def _filings_for_cik(
         published = datetime(fday.year, fday.month, fday.day, tzinfo=timezone.utc)
         if latest_pub is None or published > latest_pub:
             latest_pub = published
-        summary = json.dumps(
-            {"ticker": ticker, "cik": cik, "form": form, "filingDate": fday.isoformat()},
-            ensure_ascii=False,
-        )
-        digest = hashlib.sha256(filing_url.encode()).hexdigest()
+        meta = {
+            "ticker": ticker,
+            "cik": cik,
+            "form": form,
+            "filingDate": fday.isoformat(),
+        }
+        summary = json.dumps(meta, ensure_ascii=False)
+        excerpt = _fetch_primary_excerpt(client, filing_url) if filing_url.startswith(
+            "https://www.sec.gov/Archives/"
+        ) else ""
+        content = excerpt or summary
+        digest = hashlib.sha256(f"{filing_url}|{content[:500]}".encode()).hexdigest()
         docs.append(
             NewsDocument(
                 title=title,
                 summary=summary,
-                content=summary,
-                content_excerpt=summary[:800],
+                content=content,
+                content_excerpt=content[:800],
                 url=filing_url,
                 publisher="SEC EDGAR",
                 published_at=published,
@@ -177,7 +192,7 @@ def _filings_for_cik(
                 source_category="official_filing",
                 document_type=DOC_TYPE_ANNOUNCEMENT,
                 content_hash=digest,
-                raw_metadata={"ticker": ticker, "cik": cik, "form": form},
+                raw_metadata={**meta, "excerpt_chars": len(excerpt)},
                 is_mock=False,
             )
         )
@@ -189,3 +204,69 @@ def _filings_for_cik(
         latest_published_at=latest_pub,
         checked_at=fetched,
     )
+
+
+def _fetch_primary_excerpt(client: httpx.Client, filing_url: str) -> str:
+    """Download primary filing HTML/text and keep CapEx/cash-flow biased excerpts."""
+    cfg = load_optical_metrics_config()
+    max_chars = max(2000, int(cfg.sec_excerpt.max_chars))
+    keywords = [k.lower() for k in cfg.sec_excerpt.prefer_keywords] or [
+        "capital expenditure",
+        "capex",
+    ]
+    # Second pass: cash-flow PPE purchases (often holds prior-period columns).
+    secondary_keywords = [
+        "purchases of property and equipment",
+        "purchase of property and equipment",
+        "additions to property and equipment",
+        "statements of cash flows",
+        "cash used in investing",
+    ]
+    try:
+        resp = client.get(filing_url)
+        resp.raise_for_status()
+        raw = resp.text or ""
+    except Exception:  # noqa: BLE001
+        return ""
+    text = _WS_RE.sub(" ", _TAG_RE.sub(" ", raw)).strip()
+    if not text:
+        return ""
+    low = text.lower()
+
+    def _window_at(idx: int) -> str:
+        cut_at = max(0, idx - 400)
+        return text[cut_at : cut_at + max_chars].strip()
+
+    primary = ""
+    for kw in keywords:
+        idx = low.find(kw)
+        if idx >= 0:
+            primary = _window_at(idx)
+            break
+    if not primary:
+        primary = text[:max_chars].strip()
+
+    secondary = ""
+    # Prefer cash-flow table rows with parenthetical amounts (MSFT "Additions to PPE").
+    table_row = re.search(
+        r"(?:purchases?|additions)\s+to\s+property\s+and\s+equipment\s*"
+        r"\(\s*[\d,]+(?:\.\d+)?\s*\)",
+        low,
+    )
+    if table_row:
+        secondary = _window_at(table_row.start())
+    if not secondary:
+        for kw in secondary_keywords:
+            idx = low.find(kw)
+            if idx >= 0:
+                # Skip if already covered by the primary window.
+                if primary and kw in primary.lower():
+                    break
+                secondary = _window_at(idx)
+                break
+
+    if secondary and secondary not in primary:
+        # Cap total length ~2x max_chars while keeping both evidence windows.
+        combined = f"{primary}\n\n---\n\n{secondary}"
+        return combined[: max_chars * 2].strip()
+    return primary

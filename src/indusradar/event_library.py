@@ -37,6 +37,20 @@ _JEV_TASKS = (
     JevTaskId.J06.value,
 )
 
+# Order / optical progress stage — only when the doc looks order/validation related.
+_OPTICAL_ORDER_HINTS = (
+    "1.6t",
+    "1.6 t",
+    "800g",
+    "光模块",
+    "optical",
+    "订单",
+    "客户验证",
+    "送样",
+    "量产",
+    "cpo",
+)
+
 
 @dataclass
 class EventBuildResult:
@@ -210,9 +224,13 @@ def _classify_document(
     doc: RawDocumentRow,
     text: str,
 ) -> dict[str, Any]:
-    """Run J01/J02/J03/J05/J06; soft-fail leaves UNKNOWN / null."""
+    """Run J01/J02/J03/J05/J06 (+ J04 for optical/order docs); soft-fail → UNKNOWN / null."""
     out: dict[str, Any] = {}
-    for task_id in _JEV_TASKS:
+    tasks = list(_JEV_TASKS)
+    low = (text or "").lower()
+    if any(h in low for h in _OPTICAL_ORDER_HINTS):
+        tasks.append(JevTaskId.J04.value)
+    for task_id in tasks:
         try:
             call = run_task(
                 task_id,

@@ -13,18 +13,21 @@ from indusradar.collectors.basket import (
     build_equal_weight_return_indices,
 )
 from indusradar.collectors.cninfo_announcements import CninfoAnnouncementsCollector
+from indusradar.collectors.company_ir import CompanyIrCollector
 from indusradar.collectors.eastmoney_hsgt import EastMoneyHSGTCollector
 from indusradar.collectors.eastmoney_kline import EastMoneyKlineCollector
 from indusradar.collectors.fred_macro import FredMacroCollector
 from indusradar.collectors.official_policy import OfficialPolicyCollector
+from indusradar.collectors.optical_quote import OpticalQuoteCollector
 from indusradar.collectors.rss_news import RSSNewsCollector
-from indusradar.collectors.sec_filings import SecFilingsCollector
+from indusradar.collectors.sec_filings import DEFAULT_TICKERS, SecFilingsCollector
 from indusradar.collectors.tender_ccgp import TenderCcgpCollector
 from indusradar.collectors.yahoo_chart import YahooChartCollector
 from indusradar.collectors.yfinance_macro import YFinanceMacroCollector
 from indusradar.collectors.yfinance_us import YFinanceUSCollector
 from indusradar.config_loader import load_sources, load_watchlist
 from indusradar.db.session import get_session, init_db
+from indusradar.optical_metrics.config import load_optical_metrics_config
 from indusradar.persist import (
     persist_documents_with_dedupe,
     upsert_macro_observations,
@@ -144,14 +147,24 @@ def run_collect(
             progress,
         )
     if "eastmoney_kline_daily" in enabled:
+        # Soft-fail fallback: circuit-opens on dead endpoint; never blocks pipeline.
+        em = EastMoneyKlineCollector()
+
+        def _em_collect() -> list[Any]:
+            return em.collect(start, end, watchlist)
+
         _run_one(
             report,
             "eastmoney_kline_daily",
-            lambda: EastMoneyKlineCollector().collect(start, end, watchlist),
+            _em_collect,
             lambda session, rows: upsert_market_observations(session, rows),
             settings,
             progress,
         )
+        if em.last_skip_reason and report.results:
+            last = report.results[-1]
+            if last.name == "eastmoney_kline_daily" and not last.error:
+                last.error = f"skipped:{em.last_skip_reason}"
 
     # Prefer AKShare; on failure fall back to BaoStock for CN.
     cn_done = False
@@ -283,10 +296,46 @@ def run_collect(
     # Filings/policy need a wider window than daily market bars.
     policy_start = end - timedelta(days=90)
     if "sec_edgar" in enabled:
+        optical_cfg = load_optical_metrics_config()
+        capex_tickers = tuple(
+            c.ticker.upper() for c in optical_cfg.capex.companies if c.ticker
+        ) or ("MSFT", "AMZN", "GOOGL", "META")
+        capex_start = end - timedelta(days=max(90, int(optical_cfg.capex.capex_lookback_days)))
+        other_tickers = tuple(t for t in DEFAULT_TICKERS if t not in set(capex_tickers))
+        # Non-CapEx tickers first; CapEx long window last so parent health item_count sticks.
+        if other_tickers:
+            _run_news_with_health(
+                report,
+                "sec_edgar_other",
+                lambda: SecFilingsCollector(tickers=other_tickers).collect_with_health(
+                    policy_start, end
+                ),
+                settings,
+                progress,
+            )
+        # CapEx companies: ~6 quarters so YoY/QoQ priors can exist.
         _run_news_with_health(
             report,
             "sec_edgar",
-            lambda: SecFilingsCollector().collect_with_health(policy_start, end),
+            lambda: SecFilingsCollector(tickers=capex_tickers).collect_with_health(
+                capex_start, end
+            ),
+            settings,
+            progress,
+        )
+    if "company_ir" in enabled:
+        _run_news_with_health(
+            report,
+            "company_ir",
+            lambda: CompanyIrCollector().collect_with_health(policy_start, end),
+            settings,
+            progress,
+        )
+    if "optical_quote" in enabled:
+        _run_news_with_health(
+            report,
+            "optical_quote",
+            lambda: OpticalQuoteCollector().collect_with_health(policy_start, end),
             settings,
             progress,
         )

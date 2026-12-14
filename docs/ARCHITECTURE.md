@@ -836,6 +836,8 @@ I_t=I_{t-1}(1+R_t)
 - 厂商公开资料。
 - 研究机构公开摘要。
 
+**MVP 落地（2026-12）：** `config/optical_metrics.yaml` + `optical_price_observations` 表；`OpticalQuoteCollector` / RSS / IR 原文中**仅当出现明确 ASP/报价数字**才入库；同 `(product_spec, channel, volume_bucket)` 才算变化率。无免费连续序列 → `NOT_AVAILABLE`（见 `docs/OPTICAL_METRICS_MVP_TEST_REPORT.md`）。
+
 Python 输出：
 
 - product_type。

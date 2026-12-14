@@ -409,8 +409,48 @@ sources:
     rate_limit_per_minute: 6
     language: en
     coverage: ["8-K", "10-Q", "10-K"]
-    notes: "Requires identifiable User-Agent; CIK from official company_tickers.json"
+    notes: >-
+      Requires identifiable User-Agent; CIK from official company_tickers.json.
+      MVP also stores primary-document CapEx-biased text excerpts (length-capped).
     last_verified_at: "2026-12-02"
+
+  - source_id: company_ir
+    name: Cloud vendor IR RSS
+    source_category: company_filings
+    source_type: rss
+    publisher: MSFT/AMZN/GOOGL/META IR
+    access_method: rss
+    base_url: ""
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: A
+    evidence_tier_default: A
+    availability_status: active
+    enabled: true
+    rate_limit_per_minute: 6
+    language: en
+    coverage: ["IR press releases", "CapEx context"]
+    notes: "Feeds listed in config/optical_metrics.yaml company_ir.feeds; soft-fail per feed"
+
+  - source_id: optical_quote
+    name: Optical quote public pages
+    source_category: industry_price
+    source_type: official_site
+    publisher: public press listings
+    access_method: html
+    base_url: "https://www.trendforce.com/presscenter"
+    cost_tier: free
+    requires_api_key: false
+    trust_tier: C
+    evidence_tier_default: C
+    availability_status: testing
+    enabled: true
+    rate_limit_per_minute: 4
+    language: en
+    coverage: ["800G ASP mentions in free press"]
+    notes: >-
+      No paywall bypass. Only persists page text when optical/800G keywords appear;
+      structured quotes require explicit ASP/price language in optical_metrics parse.
 
   - source_id: federal_register_bis
     name: Federal Register (BIS agency)

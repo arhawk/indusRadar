@@ -1,9 +1,17 @@
 """Unit tests for close-price fallback parsers (no network)."""
 
 from datetime import date
+from unittest.mock import MagicMock
 
-from indusradar.collectors.eastmoney_kline import _parse_kline
+import httpx
+import pytest
+
+from indusradar.collectors.eastmoney_kline import (
+    EastMoneyKlineCollector,
+    _parse_kline,
+)
 from indusradar.collectors.yahoo_chart import _num
+from indusradar.config_loader import WatchlistConfig
 
 
 def test_eastmoney_kline_parse_us_bar():
@@ -30,3 +38,45 @@ def test_yahoo_chart_num_skips_nan():
     assert _num(None) is None
     assert _num(float("nan")) is None
     assert _num("nope") is None
+
+
+def test_eastmoney_circuit_opens_on_transport_failures(monkeypatch: pytest.MonkeyPatch):
+    """Two consecutive disconnects → skip remaining symbols (no pipeline stall)."""
+    calls = {"n": 0}
+
+    class _BoomClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, *args, **kwargs):
+            calls["n"] += 1
+            raise httpx.RemoteProtocolError("Server disconnected")
+
+    monkeypatch.setattr(
+        "indusradar.collectors.eastmoney_kline.httpx.Client",
+        lambda *a, **k: _BoomClient(),
+    )
+    monkeypatch.setattr("indusradar.collectors.eastmoney_kline.time.sleep", lambda *_: None)
+
+    cfg = WatchlistConfig(
+        markets={
+            "equities": [
+                {"symbol": "NVDA", "name": "NVIDIA", "market": "US", "enabled": True},
+                {"symbol": "AMD", "name": "AMD", "market": "US", "enabled": True},
+                {"symbol": "AVGO", "name": "Broadcom", "market": "US", "enabled": True},
+            ],
+            "indices": [
+                {"id": "sox", "name": "SOX", "market": "US", "enabled": True},
+            ],
+        }
+    )
+    coll = EastMoneyKlineCollector()
+    rows = coll.collect(date(2026, 12, 1), date(2026, 12, 10), cfg)
+    assert rows == []
+    assert coll.last_skip_reason and "circuit_open" in coll.last_skip_reason
+    # 2 symbols × (1 try + 1 retry) = 4 gets, then circuit opens (no 3rd/4th symbol).
+    assert calls["n"] == 4
+    assert coll.last_attempted == 2

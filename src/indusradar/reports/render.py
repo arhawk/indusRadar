@@ -272,6 +272,75 @@ def _fmt_lines(val: Any, indent: int = 0) -> list[str]:
     return [f"{pad}{json.dumps(val, ensure_ascii=False)}"]
 
 
+def _fmt_research_zones(val: dict[str, Any]) -> str:
+    """Round-6: render 正式 / 待核验 / 异常 as independent blocks (not display-only)."""
+    lines: list[str] = []
+    coll = val.get("collection_status")
+    evid = val.get("evidence_status")
+    data = val.get("data_status") or val.get("status")
+    if coll or evid or data:
+        lines.append(
+            f"状态：collection={coll or '—'} · evidence={evid or '—'} · data={data or '—'}"
+        )
+
+    formal = val.get("items") if isinstance(val.get("items"), list) else None
+    pending = val.get("pending_verification") if isinstance(val.get("pending_verification"), list) else None
+    anomaly = val.get("anomaly_review") if isinstance(val.get("anomaly_review"), list) else None
+    # Also accept explicit zone blobs.
+    zones = val.get("zones") if isinstance(val.get("zones"), dict) else None
+    if zones:
+        formal = zones.get("formal", formal)
+        pending = zones.get("pending", pending)
+        anomaly = zones.get("anomaly", anomaly)
+
+    def _line_item(it: dict[str, Any]) -> str:
+        bits = [
+            str(it.get("ticker") or ""),
+            str(it.get("fiscal_period") or it.get("period") or ""),
+            str(it.get("account_type") or it.get("kind") or ""),
+            f"{it.get('value_usd_bn')}bn" if it.get("value_usd_bn") is not None else "",
+            f"verify={it.get('verification_status')}" if it.get("verification_status") else "",
+        ]
+        if it.get("change_status") and it.get("change_status") not in {
+            "UNDETERMINED",
+            "INVALID_COMPARISON",
+        }:
+            bits.append(f"change={it.get('change_status')}")
+            if it.get("yoy_pct") is not None:
+                bits.append(f"YoY {it['yoy_pct']:+.1f}%")
+        if it.get("url"):
+            bits.append(f"url={it.get('url')}")
+        if it.get("source_excerpt"):
+            bits.append(f"excerpt={(it.get('source_excerpt') or '')[:120]}")
+        return " · ".join(b for b in bits if b)
+
+    lines.append("【正式数据区】")
+    if formal:
+        lines.extend(f"  - {_line_item(it)}" for it in formal[:12] if isinstance(it, dict))
+    else:
+        lines.append("  - （空）仅 VERIFIED 且口径一致的数据可进入本区")
+
+    lines.append("【待核验区】")
+    if pending:
+        lines.extend(f"  - {_line_item(it)}" for it in pending[:12] if isinstance(it, dict))
+    else:
+        lines.append("  - （空）")
+
+    lines.append("【异常核验区】")
+    if anomaly:
+        lines.extend(f"  - {_line_item(it)}" for it in anomaly[:12] if isinstance(it, dict))
+    else:
+        lines.append("  - （空）")
+
+    # Fallback one-liner for slots without zone payloads (quote/orders/cut).
+    if formal is None and pending is None and anomaly is None:
+        return str(val.get("display") or val.get("status") or "")
+    note = val.get("note") or val.get("missing_reason")
+    if note:
+        lines.append(f"说明：{note}")
+    return "\n".join(lines)
+
+
 def _fmt(val: Any) -> str:
     if val is None:
         return "暂无可靠公开数据"
@@ -279,5 +348,13 @@ def _fmt(val: Any) -> str:
         return val
     # Compact NOT_AVAILABLE / evidence-slot dicts in markdown/docx
     if isinstance(val, dict) and "display" in val and "status" in val:
+        # CapEx (and any slot exposing zone lists) → independent three-zone render.
+        if (
+            isinstance(val.get("items"), list)
+            or isinstance(val.get("pending_verification"), list)
+            or isinstance(val.get("anomaly_review"), list)
+            or isinstance(val.get("zones"), dict)
+        ):
+            return _fmt_research_zones(val)
         return str(val.get("display") or val.get("status"))
     return json.dumps(val, ensure_ascii=False, indent=2)

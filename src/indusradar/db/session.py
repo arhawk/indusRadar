@@ -67,6 +67,23 @@ _EVENT_EXTRAS: tuple[tuple[str, str], ...] = (
     ("gpt_upgraded", "BOOLEAN DEFAULT 0"),
 )
 
+_CAPEX_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("period_type", "VARCHAR(16)"),
+    ("fiscal_period", "VARCHAR(32)"),
+    ("capex_definition", "VARCHAR(128)"),
+    ("reported_value", "FLOAT"),
+    ("reported_unit", "VARCHAR(32)"),
+    ("source_document_id", "VARCHAR(64)"),
+    ("source_excerpt", "TEXT"),
+    ("extraction_method", "VARCHAR(64)"),
+    ("change_status", "VARCHAR(32)"),
+    ("includes_finance_leases", "VARCHAR(16)"),
+    ("account_label_raw", "VARCHAR(256)"),
+    ("account_type", "VARCHAR(32)"),
+    ("verification_status", "VARCHAR(32)"),
+    ("evidence_status", "VARCHAR(32)"),
+)
+
 
 def _ensure_sqlite_parent(url: str) -> None:
     if url.startswith("sqlite"):
@@ -118,6 +135,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         _alter_missing(conn, "board_sentiment", _BOARD_SENTIMENT_EXTRAS)
         _alter_missing(conn, "raw_documents", _RAW_DOCUMENT_EXTRAS)
         _alter_missing(conn, "events", _EVENT_EXTRAS)
+        _alter_missing(conn, "capex_observations", _CAPEX_EXTRAS)
 
 
 def _alter_missing(conn, table: str, extras: tuple[tuple[str, str], ...]) -> None:

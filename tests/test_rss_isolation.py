@@ -64,5 +64,7 @@ def test_rss_isolates_failing_feed() -> None:
         )
     assert any(d.title == "Hello Chip" for d in docs)
     by_id = {h.source_id: h for h in health}
-    assert by_id["good_rss"].ok is True
-    assert by_id["bad_rss"].ok is False
+    assert by_id["rss_news"].ok is True
+    assert by_id["rss_news"].item_count == len(docs)
+    assert by_id["rss_news:good_rss"].ok is True
+    assert by_id["rss_news:bad_rss"].ok is False

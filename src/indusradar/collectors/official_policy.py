@@ -44,21 +44,48 @@ class OfficialPolicyCollector(Collector[NewsDocument], DocumentAdapter):
         fetched = datetime.now(timezone.utc)
         out: list[NewsDocument] = []
         health: list[SourceHealth] = []
+        endpoints = (
+            ("federal_register_bis", _federal_register_bis),
+            ("bis_news_updates", _bis_news_updates),
+            ("miit_electronics_policy", _miit_electronics_policy),
+        )
         with httpx.Client(timeout=45.0, follow_redirects=True, headers={"User-Agent": UA}) as client:
-            for fn in (_federal_register_bis, _bis_news_updates, _miit_electronics_policy):
+            for child_id, fn in endpoints:
+                prefixed = f"official_policy:{child_id}"
                 try:
                     docs, h = fn(client, start, end, fetched)
                     out.extend(docs)
-                    health.append(h)
+                    health.append(
+                        SourceHealth(
+                            source_id=prefixed,
+                            ok=h.ok,
+                            item_count=h.item_count,
+                            http_status=h.http_status,
+                            error=h.error,
+                            latest_published_at=h.latest_published_at,
+                            checked_at=h.checked_at or fetched,
+                        )
+                    )
                 except Exception as exc:  # noqa: BLE001
                     health.append(
                         SourceHealth(
-                            source_id=getattr(fn, "source_id", fn.__name__),
+                            source_id=prefixed,
                             ok=False,
                             error=str(exc)[:400],
                             checked_at=fetched,
                         )
                     )
+        ok_any = any(h.ok for h in health) if health else False
+        health.insert(
+            0,
+            SourceHealth(
+                source_id=self.source_id,
+                ok=ok_any,
+                item_count=len(out),
+                checked_at=fetched,
+                error=None if ok_any else "all official policy endpoints failed",
+            ),
+        )
         self.last_health = health
         return out, health
 

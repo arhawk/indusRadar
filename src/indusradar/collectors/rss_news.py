@@ -56,6 +56,17 @@ class RSSNewsCollector(Collector[NewsDocument], DocumentAdapter):
                 docs, h = self._fetch_one_safe(client, src, start, end, fetched)
                 out.extend(docs)
                 health.append(h)
+        ok_any = any(h.ok for h in health) if health else False
+        health.insert(
+            0,
+            SourceHealth(
+                source_id=self.source_id,
+                ok=ok_any,
+                item_count=len(out),
+                checked_at=fetched,
+                error=None if ok_any else ("all RSS feeds failed" if health else "no RSS feeds configured"),
+            ),
+        )
         self.last_health = health
         return out, health
 
@@ -119,7 +130,7 @@ class RSSNewsCollector(Collector[NewsDocument], DocumentAdapter):
                     )
                 )
             return docs, SourceHealth(
-                source_id=src.source_id,
+                source_id=f"rss_news:{src.source_id}",
                 ok=True,
                 item_count=len(docs),
                 http_status=status,
@@ -128,7 +139,7 @@ class RSSNewsCollector(Collector[NewsDocument], DocumentAdapter):
             )
         except Exception as exc:  # noqa: BLE001 — isolate feed failures
             return [], SourceHealth(
-                source_id=src.source_id,
+                source_id=f"rss_news:{src.source_id}",
                 ok=False,
                 item_count=0,
                 http_status=getattr(exc, "response", None).status_code

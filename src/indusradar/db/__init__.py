@@ -1,5 +1,7 @@
 from indusradar.db.models import (
     CalculatedMetricRow,
+    CapexObservationRow,
+    CollectionQualityRunRow,
     DailyMetricRow,
     EventEvidenceRow,
     EventRow,
@@ -8,6 +10,7 @@ from indusradar.db.models import (
     IndustryHardObservationRow,
     MacroObservationRow,
     MarketObservationRow,
+    OpticalPriceObservationRow,
     RawDocumentRow,
     ReportRunRow,
     ResearchThesisRow,
@@ -18,6 +21,8 @@ from indusradar.db.session import get_engine, get_session, init_db
 
 __all__ = [
     "CalculatedMetricRow",
+    "CapexObservationRow",
+    "CollectionQualityRunRow",
     "DailyMetricRow",
     "EventEvidenceRow",
     "EventRow",
@@ -26,6 +31,7 @@ __all__ = [
     "IndustryHardObservationRow",
     "MacroObservationRow",
     "MarketObservationRow",
+    "OpticalPriceObservationRow",
     "RawDocumentRow",
     "ReportRunRow",
     "ResearchThesisRow",

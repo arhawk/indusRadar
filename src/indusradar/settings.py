@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     watchlist_path: str = str(REPO_ROOT / "config" / "watchlist.yaml")
     sources_path: str = str(REPO_ROOT / "config" / "sources.example.yaml")
     index_definitions_path: str = str(REPO_ROOT / "config" / "index_definitions.yaml")
+    optical_metrics_path: str = str(REPO_ROOT / "config" / "optical_metrics.yaml")
 
     @property
     def llm_configured(self) -> bool:
