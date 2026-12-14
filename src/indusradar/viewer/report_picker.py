@@ -114,7 +114,13 @@ def _latest_visible_week_with_file(
 
 
 def default_daily_date(daily: dict[date, ReportArtifacts]) -> date | None:
-    return max(daily) if daily else None
+    """Prefer 2026-12-11 when that daily exists; else newest available."""
+    if not daily:
+        return None
+    preferred = date(2026, 12, 11)
+    if preferred in daily:
+        return preferred
+    return max(daily)
 
 
 def default_weekly_pick_date(

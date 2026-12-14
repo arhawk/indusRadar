@@ -62,7 +62,7 @@ def test_collect_missing_from_empty_viz():
                 "美元指数": {"status": "数据不足"},
                 "history_status": "数据不足",
             },
-            "A股与海外半导体市场": {"status": "数据不足", "bars": []},
+            "中美半导体指数对照": {"status": "数据不足", "bars": []},
             "自建产业指数": {
                 "光模块指数": {"data_status": "unavailable"},
                 "AI算力指数": {"data_status": "unavailable"},

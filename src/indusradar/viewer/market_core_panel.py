@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from datetime import date
 from typing import Any
 
@@ -12,15 +13,14 @@ import streamlit as st
 from indusradar.reports.market_core_viz import DATA_SHORT, build_market_core_viz
 from indusradar.settings import Settings
 
-_UP = "#c62828"
-_DOWN = "#2e7d32"
+_UP = "#e15554"
+_DOWN = "#21a366"
 _NEUTRAL = "#546e7a"
 _LEVEL_COLOR = {"强": _UP, "中": "#f9a825", "弱": _DOWN}
 
 # Compact Altair sizes — readable but not full-bleed dashboards.
 _CHART_WIDTH = 440
 _YIELD_HEIGHT = 148
-_SEMI_HEIGHT = 112
 _CONST_ROW_H = 26
 _CONST_MIN_H = 72
 
@@ -61,7 +61,11 @@ def render_section2_market_core(
     st.divider()
     _region_macro(regions.get("宏观指标") or {})
     st.divider()
-    _region_semi(regions.get("A股与海外半导体市场") or {})
+    _region_semi(
+        regions.get("中美半导体指数对照")
+        or regions.get("A股与海外半导体市场")  # legacy sidecar key
+        or {}
+    )
     st.divider()
     _region_indices(regions.get("自建产业指数") or {})
     st.divider()
@@ -215,58 +219,99 @@ def _macro_card(pack: dict[str, Any], title: str) -> None:
     st.caption(f"asof {pack.get('asof')} · {pack.get('provider')}")
 
 
+def _diverging_pct_rows_html(rows: list[dict[str, Any]], *, title: str = "") -> str:
+    """Diverging zero-centered bars: label | track+bar | pct (CN red-up / green-down)."""
+    valid = [r for r in rows if r.get("pct_change") is not None]
+    if not valid:
+        return ""
+    max_abs = max(abs(float(r["pct_change"])) for r in valid) or 1.0
+    row_html: list[str] = []
+    for r in valid:
+        pct = float(r["pct_change"])
+        up = pct >= 0
+        color = _UP if up else _DOWN
+        # Fill fraction of the half-track (max abs → full half).
+        width_pct = min(50.0, abs(pct) / max_abs * 50.0)
+        label = html.escape(str(r.get("label") or ""))
+        meta_bits: list[str] = []
+        if r.get("close") is not None:
+            try:
+                meta_bits.append(f"{float(r['close']):,.4g}")
+            except (TypeError, ValueError):
+                pass
+        if r.get("market"):
+            meta_bits.append(str(r["market"]))
+        if r.get("trade_date"):
+            meta_bits.append(str(r["trade_date"]))
+        meta_line = ""
+        if meta_bits:
+            meta = html.escape(" · ".join(meta_bits))
+            meta_line = (
+                f'<div style="font-size:11px;color:#8a8a8a;margin-top:2px;">{meta}</div>'
+            )
+        side = (
+            f"left:50%;width:{width_pct:.2f}%"
+            if up
+            else f"right:50%;width:{width_pct:.2f}%"
+        )
+        row_html.append(
+            '<div style="display:grid;grid-template-columns:150px 1fr 64px;'
+            'gap:10px;align-items:center;margin:8px 0;">'
+            '<div style="min-width:0;">'
+            f'<div style="font-size:13px;font-weight:600;color:#e8e8e8;'
+            f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{label}</div>'
+            f"{meta_line}"
+            "</div>"
+            '<div style="position:relative;height:14px;background:#2a2a2a;'
+            'border-radius:999px;overflow:hidden;">'
+            '<div style="position:absolute;left:50%;top:0;bottom:0;width:1px;'
+            'background:#555;"></div>'
+            f'<div style="position:absolute;top:0;bottom:0;{side};'
+            f'background:{color};border-radius:999px;"></div>'
+            "</div>"
+            f'<div style="text-align:right;font-size:13px;font-weight:700;color:{color};'
+            f'font-variant-numeric:tabular-nums;">{pct:+.2f}%</div>'
+            "</div>"
+        )
+    head = ""
+    if title:
+        head = (
+            f'<div style="font-size:13px;font-weight:600;color:#e8e8e8;'
+            f'margin-bottom:4px;">{html.escape(title)}</div>'
+        )
+    legend = (
+        '<div style="display:flex;gap:16px;justify-content:center;margin-top:10px;'
+        'font-size:12px;color:#9a9a9a;">'
+        f'<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;'
+        f'background:{_UP};margin-right:6px;vertical-align:middle;"></span>上涨</span>'
+        f'<span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;'
+        f'background:{_DOWN};margin-right:6px;vertical-align:middle;"></span>下跌</span>'
+        "</div>"
+    )
+    return (
+        '<div style="max-width:560px;padding:12px 14px;border-radius:12px;'
+        'background:#141414;border:1px solid #2a2a2a;">'
+        f"{head}{''.join(row_html)}{legend}</div>"
+    )
+
+
 def _region_semi(block: dict[str, Any]) -> None:
-    st.markdown("### A 股与海外半导体市场")
+    st.markdown("### 中美半导体指数对照")
     st.caption(block.get("note") or "")
     bars = block.get("bars") or []
     rows = [b for b in bars if b.get("pct_change") is not None]
     if not rows:
         st.info(DATA_SHORT)
         return
-    df = pd.DataFrame(
-        {
-            "label": [b["label"] for b in rows],
-            "pct": [b["pct_change"] for b in rows],
-            "close": [b.get("close") for b in rows],
-            "market": [b.get("market") for b in rows],
-            "timezone": [b.get("timezone") for b in rows],
-            "trade_date": [b.get("trade_date") for b in rows],
-        }
-    )
-    chart = (
-        alt.Chart(df)
-        .mark_bar(size=14)
-        .encode(
-            x=alt.X("pct:Q", title="涨跌幅%"),
-            y=alt.Y("label:N", sort="-x", title=""),
-            color=alt.condition(
-                alt.datum.pct >= 0,
-                alt.value(_UP),
-                alt.value(_DOWN),
-            ),
-            tooltip=["label", "pct", "close", "market", "trade_date", "timezone"],
+    # Prefer SEMI_CROSS order; fall back to pct-desc if order missing.
+    chart_html = _diverging_pct_rows_html(rows, title="不同标的 · 单日涨跌幅")
+    st.markdown(chart_html, unsafe_allow_html=True)
+    # Missing rows still listed so 数据不足 is visible for absent tickers.
+    missing = [b for b in bars if b.get("pct_change") is None]
+    if missing:
+        st.caption(
+            "缺失: " + "、".join(str(b.get("label") or "?") for b in missing)
         )
-        .properties(width=_CHART_WIDTH, height=_SEMI_HEIGHT)
-    )
-    _show_chart(chart)
-    # Still show close + pct table for missing-aware listing of all four.
-    table_rows = []
-    for b in bars:
-        table_rows.append(
-            {
-                "标的": b["label"],
-                "收盘": b.get("close") if b.get("status") == "ok" else DATA_SHORT,
-                "涨跌幅": (
-                    f"{b['pct_change']:+.2f}%"
-                    if b.get("pct_change") is not None
-                    else DATA_SHORT
-                ),
-                "市场": b.get("market"),
-                "交易日": b.get("trade_date") or DATA_SHORT,
-                "时区": b.get("timezone") or "",
-            }
-        )
-    st.dataframe(pd.DataFrame(table_rows), hide_index=True, width="stretch")
 
 
 def _region_indices(block: dict[str, Any]) -> None:

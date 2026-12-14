@@ -84,7 +84,7 @@ def build_market_core_viz(
             "全球市场与核心标的": {"纳指": nasdaq, "英伟达": nvda},
             "AI算力板块情绪": sentiment,
             "宏观指标": macro,
-            "A股与海外半导体市场": semi,
+            "中美半导体指数对照": semi,
             "自建产业指数": {"光模块指数": optical, "AI算力指数": ai_idx},
             "北向资金": north,
         },
@@ -125,10 +125,13 @@ def collect_missing_from_viz(viz: dict[str, Any]) -> list[str]:
         missing.append("美元代理")
     if macro.get("history_status") != "ok":
         missing.append("美债收益率历史")
-    if regions["A股与海外半导体市场"].get("status") != "ok":
+    semi_block = regions.get("中美半导体指数对照") or regions.get(
+        "A股与海外半导体市场"
+    )
+    if not semi_block or semi_block.get("status") != "ok":
         missing.append("半导体截面")
     else:
-        for b in regions["A股与海外半导体市场"]["bars"]:
+        for b in semi_block["bars"]:
             if b.get("status") != "ok":
                 missing.append(b["label"])
     if regions["自建产业指数"]["光模块指数"].get("data_status") == DATA_STATUS_UNAVAILABLE:
@@ -498,7 +501,7 @@ def _display_sections(
             "美元指数": _fmt_dollar(macro["美元指数"]),
             "美债2Y_10Y历史": _fmt_yield_history(macro),
         },
-        "A股与海外半导体市场": _fmt_semi(semi),
+        "中美半导体指数对照": _fmt_semi(semi),
         "自建产业指数": {
             "光模块指数": _fmt_index(optical),
             "AI算力指数": _fmt_index(ai_idx),

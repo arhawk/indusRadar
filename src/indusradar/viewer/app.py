@@ -219,7 +219,7 @@ else:
                 value=default,
                 min_value=min_d,
                 max_value=max_d,
-                key="daily_date",
+                key="daily_date_v2",
                 help="日历中带红色下划线的日期表示已有日报。",
             )
             # Mark matching days inside the native Streamlit calendar popup.
