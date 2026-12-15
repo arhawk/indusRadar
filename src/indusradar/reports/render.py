@@ -60,14 +60,40 @@ _INTERNAL_SCORE_RE = re.compile(r"（P=[\d.]+ I=[\d.]+）")
 _OPS_KEY_RE = re.compile(
     r"/(?:capacity|order|customer|valuation|technology|risk)_change:\s*"
 )
+_URL_RE = re.compile(r"https?://\S+", re.I)
+_URL_EQ_RE = re.compile(r"\burl\s*=\s*\S+", re.I)
+_EXCERPT_EQ_RE = re.compile(r"\b(?:source_)?excerpt\s*=\s*[^|；;]*", re.I)
+_EVIDENCE_PIPE_RE = re.compile(r"\s*\|\s*evidence:\s*[^；;]*", re.I)
+_GRADE_TAG_RE = re.compile(r"\[[A-Za-z0-9_]+/[A-Za-z0-9_]+(?:\s+I=[\d.]+)?\]\s*")
+_DOC_HASH_RE = re.compile(r"\bdochash_[A-Za-z0-9_]+\b", re.I)
+_INDUSTRY_KEYS = frozenset({"3_产业当日真实数据"})
+_NA_MARKERS = frozenset(
+    {
+        "暂无可靠公开数据",
+        "NOT_AVAILABLE",
+        "数据不足（NOT_AVAILABLE）",
+        "数据不足",
+        "NOT_FOUND",
+        "暂无可靠证据判断",
+        "本期未发现新增可靠公开信息",
+    }
+)
 
 
 def _scrub_reader_text(text: str) -> str:
-    """Drop audit tokens (event ids / internal P/I) from human-facing lines."""
+    """Drop audit tokens (event ids / URLs / excerpts) from human-facing lines."""
     text = _EVENT_ID_RE.sub("", text)
     text = _INTERNAL_SCORE_RE.sub("", text)
     text = _OPS_KEY_RE.sub("：", text)
-    return re.sub(r"\s{2,}", " ", text).strip()
+    text = _URL_RE.sub("", text)
+    text = _URL_EQ_RE.sub("", text)
+    text = _EXCERPT_EQ_RE.sub("", text)
+    text = _EVIDENCE_PIPE_RE.sub("", text)
+    text = _GRADE_TAG_RE.sub("", text)
+    text = _DOC_HASH_RE.sub("", text)
+    text = re.sub(r"\s*[|｜]\s*$", "", text)
+    text = re.sub(r"\s{2,}", " ", text).strip(" ；;|")
+    return text.strip()
 
 
 def render_daily_markdown(report: DailyReport) -> str:
@@ -149,24 +175,6 @@ def write_daily_docx(report: DailyReport, path: Path) -> Path:
         doc.add_heading(_daily_heading(key), level=1)
         _add_structured(doc, _daily_reader_view(key, val), level=2)
 
-    doc.save(path)
-    return path
-
-
-def write_docx_from_markdownish(
-    path: Path, title: str, sections: dict[str, Any], footer_lines: list[str]
-) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    doc = Document()
-    doc.add_heading(title, level=0)
-    for key, val in sections.items():
-        doc.add_heading(str(key), level=1)
-        for para in _fmt(val).split("\n"):
-            doc.add_paragraph(para)
-    if footer_lines:
-        doc.add_heading("附录", level=1)
-        for line in footer_lines:
-            doc.add_paragraph(line)
     doc.save(path)
     return path
 
@@ -259,7 +267,9 @@ def _weekly_heading(key: str) -> str:
 
 
 def _daily_reader_view(section_key: str, val: Any) -> Any:
-    """Project §4–§7 to a researcher-readable shape; other sections pass through."""
+    """Project §3–§7 to a researcher-readable shape; audit fields stay in report.sections."""
+    if section_key in _INDUSTRY_KEYS and isinstance(val, dict):
+        return _view_industry(val)
     if section_key in _PORTFOLIO_KEYS and isinstance(val, dict):
         return _view_portfolio(val)
     if section_key in _RISK_KEYS and isinstance(val, dict):
@@ -294,6 +304,271 @@ def _is_filler_catalyst(text: str) -> bool:
     return bool(_CATALYST_FILLER_RE.search(text or ""))
 
 
+
+def _is_unavailable_text(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return True
+    if t in _NA_MARKERS:
+        return True
+    if "NOT_AVAILABLE" in t or "数据不足" in t:
+        return True
+    return False
+
+
+def _zone_item_line(it: dict[str, Any]) -> str:
+    """Human CapEx/orders line — never emit url/excerpt/document ids."""
+    bits = [
+        str(it.get("ticker") or ""),
+        str(it.get("fiscal_period") or it.get("period") or ""),
+        str(it.get("account_type") or it.get("kind") or it.get("stage") or ""),
+        f"{it.get('value_usd_bn')}bn" if it.get("value_usd_bn") is not None else "",
+    ]
+    if it.get("verification_status"):
+        bits.append(str(it.get("verification_status")))
+    if it.get("change_status") and it.get("change_status") not in {
+        "UNDETERMINED",
+        "INVALID_COMPARISON",
+    }:
+        if it.get("yoy_pct") is not None:
+            bits.append(f"同比 {it['yoy_pct']:+.1f}%")
+    # Optional human source attribution (no URL)
+    src = it.get("source_name") or it.get("publisher") or it.get("source_id")
+    if src and not str(src).startswith("http"):
+        bits.append(f"来源 {src}")
+    line = " · ".join(b for b in bits if b)
+    return _scrub_reader_text(line)
+
+
+def _slot_has_verified_content(slot: Any) -> bool:
+    if slot is None:
+        return False
+    if isinstance(slot, str):
+        return not _is_unavailable_text(slot)
+    if not isinstance(slot, dict):
+        return False
+    status = str(slot.get("status") or slot.get("data_status") or slot.get("evidence_status") or "").upper()
+    if status in {"NOT_AVAILABLE", "NOT_FOUND", "ERROR", "UNAVAILABLE"}:
+        # still allow PENDING narrative with display
+        if status == "NOT_FOUND" and slot.get("event_hits"):
+            return not _is_unavailable_text(str(slot.get("event_hits")))
+        return False
+    zones = slot.get("zones") if isinstance(slot.get("zones"), dict) else {}
+    formal = zones.get("formal") or slot.get("cash_actuals") or slot.get("items") or []
+    pending = zones.get("pending") or slot.get("pending_verification") or []
+    if isinstance(formal, list) and any(isinstance(x, dict) for x in formal):
+        return True
+    if isinstance(pending, list) and any(isinstance(x, dict) for x in pending):
+        return True
+    disp = str(slot.get("display") or "").strip()
+    if disp and not _is_unavailable_text(disp):
+        # Ignore pure count placeholders like 现金0/指引0
+        if re.match(r"^现金\d+/指引\d+", disp):
+            return bool(formal or pending)
+        return True
+    return False
+
+
+def _slot_reader_lines(slot: Any) -> list[str]:
+    """Return factual finding lines for a slot (no source notes)."""
+    if not _slot_has_verified_content(slot):
+        return []
+    if isinstance(slot, str):
+        text = _scrub_reader_text(slot)
+        return [text] if text and not _is_unavailable_text(text) else []
+    if not isinstance(slot, dict):
+        return []
+
+    lines: list[str] = []
+    zones = slot.get("zones") if isinstance(slot.get("zones"), dict) else {}
+    formal = zones.get("formal") or slot.get("cash_actuals") or slot.get("items")
+    pending = zones.get("pending") or slot.get("pending_verification")
+    anomaly = zones.get("anomaly") or slot.get("anomaly_review")
+
+    if isinstance(formal, list) and formal:
+        for it in formal[:8]:
+            if not isinstance(it, dict):
+                continue
+            vs = str(it.get("verification_status") or "").upper()
+            if vs and vs not in {"VERIFIED", "OK", "AVAILABLE", ""}:
+                continue
+            line = _zone_item_line(it)
+            if line:
+                lines.append(f"已验证：{line}")
+    if isinstance(pending, list) and pending:
+        for it in pending[:5]:
+            if isinstance(it, dict):
+                line = _zone_item_line(it)
+                if line:
+                    lines.append(f"待核验：{line}")
+    if isinstance(anomaly, list) and anomaly:
+        n_bad = sum(
+            1
+            for it in anomaly
+            if isinstance(it, dict)
+            and str(it.get("verification_status") or "").upper()
+            in {"INVALID", "CONFLICTED", "UNVERIFIED", "ERROR"}
+        )
+        if n_bad:
+            lines.append(
+                f"发现 {n_bad} 条冲突/异常口径记录，不作为确定事实纳入方向判断。"
+            )
+
+    if lines:
+        return lines
+
+    disp = _scrub_reader_text(str(slot.get("display") or ""))
+    event_hits = slot.get("event_hits")
+    if disp and not _is_unavailable_text(disp) and not re.match(r"^现金\d+/指引\d+", disp):
+        if "事件线索" in disp and "暂无" in disp:
+            return []
+        return [disp]
+    if isinstance(event_hits, str):
+        eh = _scrub_reader_text(event_hits)
+        if eh and not _is_unavailable_text(eh):
+            return [eh]
+    return []
+
+
+# Field skeleton for §3 — always show every slot; findings + source access note.
+_INDUSTRY_FIELD_PLAN: list[tuple[str, str, str]] = [
+    ("光模块", "800G最新报价变动", "行业媒体公开报价、厂商披露、研究机构公开摘要；完整连续报价可能需要付费"),
+    (
+        "光模块",
+        "1.6T订单传闻/实锤",
+        "公司公告、投资者交流记录、业绩会、客户验证及媒体报道",
+    ),
+    (
+        "光模块",
+        "海外大厂资本开支传闻",
+        "微软、亚马逊、谷歌、Meta 等财报、业绩会和官方指引",
+    ),
+    (
+        "光模块",
+        "砍单/延期传闻（有/无）",
+        "只能间接验证：供应商公告、客户指引变化、媒体报道，多来源交叉验证",
+    ),
+    (
+        "HBM/存储",
+        "HBM3E现货价格波动",
+        "TrendForce、DRAMeXchange 等公开摘要；连续、细分报价可能付费",
+    ),
+    (
+        "HBM/存储",
+        "封测稼动率",
+        "很难直接获取：公司财报、管理层交流、产能与收入变化，只能间接推断",
+    ),
+    (
+        "HBM/存储",
+        "国内新产能进度",
+        "公司公告、环评、土地、施工、设备招标、项目验收",
+    ),
+    (
+        "半导体设备/材料",
+        "出口管制最新动态",
+        "可以获取：BIS、Federal Register、中国商务部等官方文件",
+    ),
+    (
+        "半导体设备/材料",
+        "国产设备招标落地金额",
+        "政府采购网、公共资源交易平台、中标公告、合同公告",
+    ),
+    (
+        "半导体设备/材料",
+        "新凯来/同类设备行业消息",
+        "官方新闻、展会、专利、招聘、招标及产业媒体；非公开经营信息无法直接获取",
+    ),
+    (
+        "AI SSD/推理算力",
+        "寅谱/瞬元最新参数对标动态",
+        "取决于公开程度：官网产品页、技术白皮书、展会资料、专利、产品发布",
+    ),
+    (
+        "AI SSD/推理算力",
+        "主控（英韧/忆芯/群联）最新迭代",
+        "产品官网、规格书、新闻稿、固件和技术资料、行业媒体",
+    ),
+]
+
+
+def _informative_unavailable(slot: Any) -> str | None:
+    """Surface monitoring / doc-hit notes that are not fake hard numbers."""
+    if isinstance(slot, str):
+        t = _scrub_reader_text(slot)
+        if t and not _is_unavailable_text(t) and t != "数据不足（NOT_AVAILABLE）":
+            return t
+        return None
+    if not isinstance(slot, dict):
+        return None
+    candidates = [
+        slot.get("display"),
+        slot.get("note"),
+        slot.get("missing_reason"),
+        slot.get("event_hits"),
+        slot.get("monitoring_summary"),
+    ]
+    # 1.6T / cut often stash human status in display even when status=NOT_AVAILABLE
+    for raw in candidates:
+        if not raw or not isinstance(raw, str):
+            continue
+        t = _scrub_reader_text(raw)
+        if not t or _is_unavailable_text(t):
+            continue
+        if t in {"数据不足（NOT_AVAILABLE）", "暂无可靠公开数据"}:
+            continue
+        # Skip pure machine status dumps
+        if t.startswith("状态：collection=") or "collection=" in t[:40]:
+            continue
+        return t
+    # Explicit monitoring outcome
+    evid = str(slot.get("evidence_status") or "").upper()
+    coll = str(slot.get("collection_status") or "").upper()
+    if evid == "NOT_FOUND" or str(slot.get("status") or "").upper() == "NOT_FOUND":
+        return (
+            "本期完成预定检索，未发现满足证据要求的新增公开记录"
+            "（NOT_FOUND ≠ 确认现实中不存在相关情况）。"
+        )
+    if coll == "COMPLETE" and str(slot.get("status") or "").upper() in {
+        "NOT_AVAILABLE",
+        "NOT_FOUND",
+    }:
+        return "本期采集流程已跑完，但仍无满足口径的结构化硬数据入库。"
+    return None
+
+
+def _field_reader_block(slot: Any, source_note: str) -> OrderedDict[str, Any]:
+    findings = _slot_reader_lines(slot)
+    if findings:
+        period = findings if len(findings) > 1 else findings[0]
+    else:
+        info = _informative_unavailable(slot)
+        period = info or "本期暂无满足证据与口径要求的新增硬数据，暂不作方向性判断。"
+    return OrderedDict(
+        [
+            ("本期", period),
+            ("来源口径", source_note),
+        ]
+    )
+
+
+def _view_industry(val: dict[str, Any]) -> OrderedDict[str, Any]:
+    """§3 reader: full field skeleton; scrubbed findings; no URL/zone dump."""
+    out: OrderedDict[str, Any] = OrderedDict()
+    for seg, key, note in _INDUSTRY_FIELD_PLAN:
+        bucket = val.get(seg) if isinstance(val.get(seg), dict) else {}
+        # Prefer hard utilization slot; fall back to rumour narrative if needed
+        slot = bucket.get(key)
+        if key == "封测稼动率" and not _slot_has_verified_content(slot):
+            rumour = bucket.get("封测稼动率传闻")
+            if _slot_has_verified_content(rumour) or _informative_unavailable(rumour):
+                slot = rumour
+        block = _field_reader_block(slot, note)
+        if seg not in out:
+            out[seg] = OrderedDict()
+        out[seg][key] = block
+    return out
+
+
 def _view_portfolio(val: dict[str, Any]) -> OrderedDict[str, Any]:
     pool = val.get("观察池") or []
     entity_names = [str(x) for x in pool] if isinstance(pool, list) else []
@@ -307,17 +582,22 @@ def _view_portfolio(val: dict[str, Any]) -> OrderedDict[str, Any]:
                 continue
             if _is_market_pollution(line, entity_names):
                 continue
+            if _is_unavailable_text(line):
+                continue
             out.append(line)
-        return out or ["暂无可靠证据判断"]
+        return out or ["本期未发现足够可靠且可验证的重大新增公司级事件。"]
 
     changes = val.get("估值/订单/客户/产能最新变化")
     if isinstance(changes, list) and changes:
         change_lines = [
             _scrub_reader_text(str(x)) for x in changes if str(x).strip()
         ]
-        change_lines = [x for x in change_lines if x] or ["暂无可靠公开数据"]
+        change_lines = [
+            x for x in change_lines
+            if x and not _is_unavailable_text(x)
+        ] or ["本期无满足证据要求的估值/订单/客户/产能变化。"]
     else:
-        change_lines = ["暂无可靠公开数据"]
+        change_lines = ["本期无满足证据要求的估值/订单/客户/产能变化。"]
 
     status_map: OrderedDict[str, list[str]] = OrderedDict()
     cfg = val.get("当日配置判断") or {}
@@ -390,13 +670,25 @@ def _view_risk(val: dict[str, Any]) -> OrderedDict[str, Any]:
             and str(slot.get("score_status") or "").upper() == "SCORED"
         )
         reason = _risk_reason(slot)
+        # Never display None as 0
         if scored:
             try:
                 score_txt = f"{float(slot['score']):.1f}/10"
             except (TypeError, ValueError):
                 score_txt = f"{slot['score']}/10"
-            out[label] = f"{score_txt} — {reason}"
+            impact = ""
+            mechs = slot.get("transmission_mechanism") or []
+            if isinstance(mechs, list):
+                for m in mechs:
+                    if not isinstance(m, dict):
+                        continue
+                    cls = str(m.get("evidence_class") or "")
+                    if cls in {"DIRECT_EVIDENCE", "INDIRECT_EVIDENCE"} and m.get("path"):
+                        impact = f"；传导：{m['path']}（{('直接' if cls.startswith('DIRECT') else '间接')}证据）"
+                        break
+            out[label] = f"{score_txt} — {reason}{impact}"
         else:
+            # Keep UNAVAILABLE honest — do not coerce missing score to 0
             out[label] = f"暂无可靠评分 — {reason}"
     return out
 
@@ -453,7 +745,7 @@ def _view_catalysts(val: dict[str, Any]) -> OrderedDict[str, Any]:
         note = val.get("display_note") or _EMPTY_CATALYST_NOTE
         out["未来催化"] = str(note)
     if monitoring:
-        out["关键监测指标"] = monitoring
+        out["关键监测指标"] = monitoring[:5]
     return out
 
 
@@ -501,9 +793,24 @@ def _view_quality(val: dict[str, Any]) -> OrderedDict[str, Any]:
     if indep is not None or reprint is not None:
         evidence_line += f"。独立证据链 {indep or 0}，转载 {reprint or 0}"
 
+    health = (
+        val.get("source_health_summary")
+        if isinstance(val.get("source_health_summary"), dict)
+        else {}
+    )
+    src_line = (
+        f"预定源 {health.get('sources_expected', '—')}；"
+        f"采集成功 {health.get('sources_succeeded', '—')}；"
+        f"失败 {health.get('sources_failed', '—')}；"
+        f"成功率 {health.get('success_rate', '—')}；"
+        f"入库文档 {health.get('documents_collected', '—')}（去重后 {health.get('documents_after_dedup', '—')}）。"
+        "以上为实际 SourceHealth / 文档统计，不等于证据完整度。"
+    )
+
     return OrderedDict(
         [
             ("核心数据覆盖情况", coverage_line),
+            ("来源采集实况", src_line),
             ("重要缺失数据", missing_bits or ["本期无明显额外缺失说明"]),
             ("主要证据质量问题", evidence_line),
             ("对当日研究结论的限制", limitations[:6] or ["本期关键槽位可用；仍须区分事实/传闻/推断"]),
@@ -563,71 +870,35 @@ def _fmt_lines(val: Any, indent: int = 0) -> list[str]:
 
 
 def _fmt_research_zones(val: dict[str, Any]) -> str:
-    """Round-6: render 正式 / 待核验 / 异常 as independent blocks (not display-only)."""
-    lines: list[str] = []
-    coll = val.get("collection_status")
-    evid = val.get("evidence_status")
-    data = val.get("data_status") or val.get("status")
-    if coll or evid or data:
-        lines.append(
-            f"状态：collection={coll or '—'} · evidence={evid or '—'} · data={data or '—'}"
-        )
-
+    """Render formal/pending/anomaly without audit URLs or empty chapter spam."""
     formal = val.get("items") if isinstance(val.get("items"), list) else None
     pending = val.get("pending_verification") if isinstance(val.get("pending_verification"), list) else None
     anomaly = val.get("anomaly_review") if isinstance(val.get("anomaly_review"), list) else None
-    # Also accept explicit zone blobs.
     zones = val.get("zones") if isinstance(val.get("zones"), dict) else None
     if zones:
         formal = zones.get("formal", formal)
         pending = zones.get("pending", pending)
         anomaly = zones.get("anomaly", anomaly)
 
-    def _line_item(it: dict[str, Any]) -> str:
-        bits = [
-            str(it.get("ticker") or ""),
-            str(it.get("fiscal_period") or it.get("period") or ""),
-            str(it.get("account_type") or it.get("kind") or ""),
-            f"{it.get('value_usd_bn')}bn" if it.get("value_usd_bn") is not None else "",
-            f"verify={it.get('verification_status')}" if it.get("verification_status") else "",
-        ]
-        if it.get("change_status") and it.get("change_status") not in {
-            "UNDETERMINED",
-            "INVALID_COMPARISON",
-        }:
-            bits.append(f"change={it.get('change_status')}")
-            if it.get("yoy_pct") is not None:
-                bits.append(f"YoY {it['yoy_pct']:+.1f}%")
-        if it.get("url"):
-            bits.append(f"url={it.get('url')}")
-        if it.get("source_excerpt"):
-            bits.append(f"excerpt={(it.get('source_excerpt') or '')[:120]}")
-        return " · ".join(b for b in bits if b)
+    formal_l = [x for x in (formal or []) if isinstance(x, dict)] if isinstance(formal, list) else []
+    pending_l = [x for x in (pending or []) if isinstance(x, dict)] if isinstance(pending, list) else []
+    anomaly_l = [x for x in (anomaly or []) if isinstance(x, dict)] if isinstance(anomaly, list) else []
 
-    lines.append("【正式数据区】")
-    if formal:
-        lines.extend(f"  - {_line_item(it)}" for it in formal[:12] if isinstance(it, dict))
-    else:
-        lines.append("  - （空）仅 VERIFIED 且口径一致的数据可进入本区")
+    # Empty zones → compact display (do not print three empty headers)
+    if not formal_l and not pending_l and not anomaly_l:
+        disp = _scrub_reader_text(str(val.get("display") or val.get("status") or ""))
+        return disp or "暂无可靠公开数据"
 
-    lines.append("【待核验区】")
-    if pending:
-        lines.extend(f"  - {_line_item(it)}" for it in pending[:12] if isinstance(it, dict))
-    else:
-        lines.append("  - （空）")
-
-    lines.append("【异常核验区】")
-    if anomaly:
-        lines.extend(f"  - {_line_item(it)}" for it in anomaly[:12] if isinstance(it, dict))
-    else:
-        lines.append("  - （空）")
-
-    # Fallback one-liner for slots without zone payloads (quote/orders/cut).
-    if formal is None and pending is None and anomaly is None:
-        return str(val.get("display") or val.get("status") or "")
-    note = val.get("note") or val.get("missing_reason")
-    if note:
-        lines.append(f"说明：{note}")
+    lines: list[str] = []
+    if formal_l:
+        lines.append("【正式数据区】")
+        lines.extend(f"  - {_zone_item_line(it)}" for it in formal_l[:12])
+    if pending_l:
+        lines.append("【待核验区】")
+        lines.extend(f"  - {_zone_item_line(it)}" for it in pending_l[:12])
+    if anomaly_l:
+        lines.append("【异常核验区】")
+        lines.extend(f"  - {_zone_item_line(it)}" for it in anomaly_l[:12])
     return "\n".join(lines)
 
 
@@ -635,16 +906,16 @@ def _fmt(val: Any) -> str:
     if val is None:
         return "暂无可靠公开数据"
     if isinstance(val, str):
-        return val
+        return _scrub_reader_text(val) or val
     # Compact NOT_AVAILABLE / evidence-slot dicts in markdown/docx
     if isinstance(val, dict) and "display" in val and "status" in val:
-        # CapEx (and any slot exposing zone lists) → independent three-zone render.
+        # Zone-shaped CapEx/orders slots (weekly or any leftover raw path)
         if (
-            isinstance(val.get("items"), list)
+            isinstance(val.get("zones"), dict)
+            or isinstance(val.get("items"), list)
             or isinstance(val.get("pending_verification"), list)
             or isinstance(val.get("anomaly_review"), list)
-            or isinstance(val.get("zones"), dict)
         ):
             return _fmt_research_zones(val)
-        return str(val.get("display") or val.get("status"))
+        return _scrub_reader_text(str(val.get("display") or val.get("status") or "")) or "暂无可靠公开数据"
     return json.dumps(val, ensure_ascii=False, indent=2)

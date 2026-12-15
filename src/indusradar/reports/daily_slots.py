@@ -505,16 +505,6 @@ def build_catalyst_section(
     }
 
 
-def catalysts_from_events(rows: list[EventRow], *, limit: int = 5) -> list[str]:
-    """Backward-compatible string list — prefer build_catalyst_section in daily outline."""
-    # Lightweight: do not invent tomorrow catalysts from past headlines.
-    return [
-        "核对已披露日程与监管文件（无公开日程则本项为 NOT_AVAILABLE）",
-        "监测 800G/1.6T/CapEx/砍单等关键指标（见 monitoring_metrics）",
-        "出口管制与客户指引变化的官方更新（无则保持观察）",
-    ][:limit]
-
-
 def _importance_rank(row: EventRow) -> tuple:
     grade = (row.evidence_grade or row.evidence_level or "E5").upper()
     grade_rank = {"E1": 5, "E2": 4, "E3": 3, "E4": 2, "E5": 1, "A": 5, "B": 4, "C": 3}.get(

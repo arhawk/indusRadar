@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from io import BytesIO
+from pathlib import Path
+import tempfile
 
 from docx import Document
 
@@ -36,7 +37,62 @@ def _fat_sections() -> dict:
     return {
         "1_当日核心结论": {"盘面情绪": "中性", "核心驱动": "测试"},
         "2_市场核心数据": {"纳指": "+1%"},
-        "3_产业当日真实数据": {"光模块": {"800G最新报价变动": {"status": "NOT_AVAILABLE", "display": "暂无"}}},
+        "3_产业当日真实数据": {
+            "光模块": {
+                "800G最新报价变动": {
+                    "status": "NOT_AVAILABLE",
+                    "display": "暂无可靠公开数据",
+                },
+                "1.6T订单传闻/实锤": {
+                    "status": "ok",
+                    "display": "进入客户认证阶段",
+                    "items": [],
+                },
+                "海外大厂资本开支传闻": {
+                    "status": "ok",
+                    "display": "现金1/指引0",
+                    "items": [
+                        {
+                            "ticker": "MSFT",
+                            "fiscal_period": "FY25",
+                            "account_type": "cash_capex",
+                            "value_usd_bn": 10.0,
+                            "url": "https://example.com/sec/msft",
+                            "source_excerpt": "CapEx increased…",
+                            "verification_status": "VERIFIED",
+                        }
+                    ],
+                    "zones": {
+                        "formal": [
+                            {
+                                "ticker": "MSFT",
+                                "fiscal_period": "FY25",
+                                "account_type": "cash_capex",
+                                "value_usd_bn": 10.0,
+                                "url": "https://evil.example/x",
+                                "source_excerpt": "secret",
+                                "verification_status": "VERIFIED",
+                            }
+                        ],
+                        "pending": [],
+                        "anomaly": [],
+                    },
+                },
+                "砍单/延期传闻（有/无）": {
+                    "status": "NOT_FOUND",
+                    "display": "未发现公开砍单事件",
+                },
+            },
+            "HBM/存储": {
+                "HBM3E现货价格波动": {"status": "NOT_AVAILABLE", "display": "暂无可靠公开数据"},
+                "封测稼动率传闻": (
+                    "[E2/REPORTED I=7.0] 先进封装扩产 (EVT-x) | evidence: "
+                    "dochash_abc… https://news.example/a excerpt=foo"
+                ),
+            },
+            "半导体设备/材料": {},
+            "AI SSD/推理算力": {},
+        },
         "4_一级组合标的投资跟踪": {
             "观察池": ["新凯来", "寅谱", "算苗"],
             "今日新增正面信号": [
@@ -182,6 +238,58 @@ def _report() -> DailyReport:
     )
 
 
+def test_industry_view_hides_urls_and_keeps_full_skeleton():
+    view = _daily_reader_view(
+        "3_产业当日真实数据", _fat_sections()["3_产业当日真实数据"]
+    )
+    blob = str(view)
+    assert "https://" not in blob
+    assert "http://" not in blob
+    assert "url=" not in blob
+    assert "source_excerpt" not in blob
+    assert "excerpt=" not in blob
+    assert "EVT-" not in blob
+    assert "dochash_" not in blob
+    assert "【正式数据区】" not in blob
+    # Full skeleton present
+    assert "光模块" in view
+    assert "HBM/存储" in view
+    assert "半导体设备/材料" in view
+    assert "AI SSD/推理算力" in view
+    assert "800G最新报价变动" in view["光模块"]
+    assert "1.6T订单传闻/实锤" in view["光模块"]
+    assert "海外大厂资本开支传闻" in view["光模块"]
+    assert "砍单/延期传闻（有/无）" in view["光模块"]
+    assert "来源口径" in view["光模块"]["800G最新报价变动"]
+    assert "付费" in view["光模块"]["800G最新报价变动"]["来源口径"]
+    # CapEx findings without URLs
+    capex = view["光模块"]["海外大厂资本开支传闻"]["本期"]
+    capex_txt = "\n".join(capex) if isinstance(capex, list) else str(capex)
+    assert "MSFT" in capex_txt
+    assert "https://" not in capex_txt
+
+
+def test_industry_empty_state_still_lists_fields():
+    view = _daily_reader_view(
+        "3_产业当日真实数据",
+        {
+            "光模块": {
+                "800G最新报价变动": {"status": "NOT_AVAILABLE", "display": "暂无可靠公开数据"},
+                "海外大厂资本开支传闻": {
+                    "status": "ok",
+                    "display": "现金0/指引0/租赁辅0/待核验0/异常0",
+                    "items": [],
+                    "zones": {"formal": [], "pending": [], "anomaly": []},
+                },
+            }
+        },
+    )
+    assert "光模块" in view
+    assert "800G最新报价变动" in view["光模块"]
+    assert "暂不作方向性判断" in str(view["光模块"]["800G最新报价变动"]["本期"])
+    assert "来源口径" in view["光模块"]["800G最新报价变动"]
+
+
 def test_portfolio_view_filters_market_and_merges_status():
     view = _daily_reader_view(
         "4_一级组合标的投资跟踪", _fat_sections()["4_一级组合标的投资跟踪"]
@@ -257,20 +365,26 @@ def test_markdown_and_docx_hide_leaks_and_audit_footers():
     assert "暂无可靠评分" in md
     assert "加仓观察：新凯来" in md
     assert "核心数据覆盖情况" in md
-    # §4–§7 reader body should not expose internal field names / event-id audit tokens
+    assert "来源采集实况" in md
+    # §3–§7 reader body should not expose audit tokens
+    s3 = md.split("## 3.")[1].split("## 4.")[0]
     s4 = md.split("## 4.")[1].split("## 5.")[0]
     s5 = md.split("## 5.")[1].split("## 6.")[0]
     s6 = md.split("## 6.")[1].split("## 7.")[0]
     s7 = md.split("## 7.")[1].split("## 固定")[0] if "## 固定" in md else md.split("## 7.")[1]
-    for block in (s4, s5, s6, s7):
+    for block in (s3, s4, s5, s6, s7):
         assert "EVT-" not in block
+        assert "https://" not in block
+        assert "url=" not in block
+        assert "source_excerpt" not in block
         for tok in LEAK_TOKENS:
             assert tok not in block, tok
-
-    buf = BytesIO()
-    # write to temp path via NamedTemporaryFile pattern — use Path in pytest tmp via write then read
-    from pathlib import Path
-    import tempfile
+    assert "MSFT" in s3
+    assert "【正式数据区】" not in s3
+    assert "800G最新报价变动" in s3
+    assert "来源口径" in s3
+    assert "HBM/存储" in s3
+    assert "AI SSD/推理算力" in s3
 
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "t.docx"

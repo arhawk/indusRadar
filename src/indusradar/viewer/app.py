@@ -1,4 +1,4 @@
-"""Minimal local viewer — report MD/PDF download; daily §2 market-core inline."""
+"""Minimal local viewer — report MD/HTML/PDF download; daily §2 market-core inline."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ if _missing:
         "Reinstall with: pip install -e '.[dev]' and restart the viewer."
     )
 from indusradar.db.session import get_session, init_db
+from indusradar.reports.html_export import markdown_to_html_document
 from indusradar.reports.pdf import PdfError, ReportArtifacts, discover_reports, ensure_pdf
 from indusradar.reports.weekly import week_range
 from indusradar.settings import REPO_ROOT, get_settings
@@ -166,9 +167,9 @@ def _render_report_body(art: ReportArtifacts, runs_list: list) -> str:
 
 
 def _render_downloads(art: ReportArtifacts, md_text: str) -> None:
-    dl_cols = st.columns(2)
+    dl_cols = st.columns(3)
     with dl_cols[0]:
-        if art.md and art.md.exists():
+        if art.md and art.md.exists() and md_text:
             st.download_button(
                 "Download Markdown",
                 data=md_text.encode("utf-8"),
@@ -184,6 +185,25 @@ def _render_downloads(art: ReportArtifacts, md_text: str) -> None:
             )
 
     with dl_cols[1]:
+        if md_text:
+            html_doc = markdown_to_html_document(
+                md_text, title=art.stem, brand=BRAND
+            )
+            st.download_button(
+                "Download HTML",
+                data=html_doc.encode("utf-8"),
+                file_name=f"{art.stem}.html",
+                mime="text/html",
+                key=f"dl-html-{art.stem}",
+            )
+        else:
+            st.button(
+                "Download HTML",
+                disabled=True,
+                key=f"dl-html-disabled-{art.stem}",
+            )
+
+    with dl_cols[2]:
         try:
             with st.spinner("Preparing PDF…"):
                 pdf_path = ensure_pdf(art)
