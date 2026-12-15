@@ -8,7 +8,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from indusradar.db.models import EventRow, RawDocumentRow, SourceHealthRow
+from indusradar.db.models import (
+    DocumentLinkRow,
+    EventEvidenceRow,
+    EventRow,
+    RawDocumentRow,
+    SourceHealthRow,
+)
+from indusradar.event_library import title_fingerprint
 from indusradar.optical_metrics.config import load_optical_metrics_config
 from indusradar.optical_metrics.quality import (
     QualityReport,
@@ -26,6 +33,11 @@ _POLICY_DOC_PREFIXES = (
     "bis_",
     "miit_",
 )
+
+VERIFY_SINGLE = "SINGLE_SOURCE"
+VERIFY_MULTI = "MULTI_SOURCE_CORROBORATED"
+VERIFY_OFFICIAL = "OFFICIAL_CONFIRMED"
+VERIFY_CONFLICT = "SOURCE_CONFLICT"
 
 
 def _source_detail(session: Session, expected: list[str]) -> dict[str, Any]:
@@ -67,6 +79,108 @@ def _source_detail(session: Session, expected: list[str]) -> dict[str, Any]:
 def _doc_relevant(source_id: str | None) -> bool:
     sid = (source_id or "").lower()
     return any(sid == p or sid.startswith(p.rstrip("_")) or sid.startswith(p) for p in _POLICY_DOC_PREFIXES)
+
+
+def _cluster_key_for_event(e: EventRow) -> str:
+    if e.cluster_key:
+        return e.cluster_key
+    return f"title:{title_fingerprint(e.title or '')}"
+
+
+def _verification_for_events(
+    session: Session,
+    events: list[EventRow],
+) -> dict[str, Any]:
+    """Cross-source verification using EventEvidence + reprint graph."""
+    if not events:
+        return {
+            "clusters": [],
+            "independent_source_n": 0,
+            "verification_status": None,
+        }
+
+    event_ids = [e.event_id for e in events]
+    evidence = list(
+        session.scalars(
+            select(EventEvidenceRow).where(EventEvidenceRow.event_id.in_(event_ids))
+        ).all()
+    )
+    doc_ids = {ev.document_id for ev in evidence if ev.document_id}
+    docs = []
+    if doc_ids:
+        docs = list(
+            session.scalars(
+                select(RawDocumentRow).where(RawDocumentRow.content_hash.in_(doc_ids))
+            ).all()
+        )
+    docs_by_hash = {d.content_hash: d for d in docs}
+    reprint_targets: set[str] = set()
+    if doc_ids:
+        links = list(
+            session.scalars(
+                select(DocumentLinkRow).where(
+                    DocumentLinkRow.from_content_hash.in_(doc_ids),
+                    DocumentLinkRow.relation.in_(["reprint_of", "same_body"]),
+                )
+            ).all()
+        )
+        for link in links:
+            reprint_targets.add(link.from_content_hash)
+
+    # Independent publishers: non-reprint docs; fall back to event source hints in evidence_json.
+    independent_publishers: set[str] = set()
+    has_conflict = False
+    has_official = False
+    for ev in evidence:
+        if (ev.evidence_role or "").lower() == "conflicting":
+            has_conflict = True
+        if (ev.source_relationship or "").lower() in {"reprint", "same_body"}:
+            continue
+        if ev.document_id in reprint_targets:
+            continue
+        doc = docs_by_hash.get(ev.document_id)
+        if doc is not None:
+            if doc.reprint_of_hash:
+                continue
+            pub = (doc.publisher or doc.source_id or doc.content_hash or "").strip()
+            if pub:
+                independent_publishers.add(pub.lower())
+            tier = (doc.source_tier or "").upper()
+            cat = (doc.source_category or "").lower()
+            if tier in {"A", "B"} or cat in {"official", "regulator", "exchange", "company_ir"}:
+                has_official = True
+        else:
+            independent_publishers.add(ev.document_id)
+
+    for e in events:
+        if (e.event_status or "").upper() in {"CONFLICTED", "CONTRADICTED"}:
+            has_conflict = True
+        if (e.evidence_grade or e.evidence_level or "").upper() in {"E1", "A"}:
+            has_official = True
+        if (e.event_status or "").upper() in {"CONFIRMED", "OFFICIAL"}:
+            has_official = True
+
+    # No evidence rows: treat each event as one weak source via cluster membership.
+    if not evidence:
+        independent_publishers = {e.event_id for e in events}
+
+    n_indep = len(independent_publishers)
+    if has_conflict:
+        status = VERIFY_CONFLICT
+    elif has_official and n_indep >= 1:
+        status = VERIFY_OFFICIAL
+    elif n_indep >= 2:
+        status = VERIFY_MULTI
+    else:
+        status = VERIFY_SINGLE
+
+    return {
+        "independent_source_n": n_indep,
+        "verification_status": status,
+        "has_conflict": has_conflict,
+        "has_official": has_official,
+        "event_ids": event_ids,
+    }
 
 
 def cut_order_window_slot(
@@ -131,11 +245,42 @@ def cut_order_window_slot(
             if (e.event_status or "").upper()
             in {"CONFIRMED", "UPDATED", "ESCALATED", "RESOLVED"}
         )
+        # Cluster + verification within this window
+        clusters: dict[str, list[EventRow]] = {}
+        for e in matched:
+            clusters.setdefault(_cluster_key_for_event(e), []).append(e)
+        cluster_payloads = []
+        indep_total = 0
+        for ck, members in clusters.items():
+            ver = _verification_for_events(session, members)
+            indep_total += int(ver["independent_source_n"] or 0)
+            cluster_payloads.append(
+                {
+                    "cluster_key": ck,
+                    "event_ids": [m.event_id for m in members],
+                    "titles": [(m.title or "")[:100] for m in members[:3]],
+                    **ver,
+                }
+            )
+        # Prefer worst/strongest verification across clusters for the window summary.
+        window_status = VERIFY_SINGLE
+        if any(c["verification_status"] == VERIFY_CONFLICT for c in cluster_payloads):
+            window_status = VERIFY_CONFLICT
+        elif any(c["verification_status"] == VERIFY_OFFICIAL for c in cluster_payloads):
+            window_status = VERIFY_OFFICIAL
+        elif any(c["verification_status"] == VERIFY_MULTI for c in cluster_payloads):
+            window_status = VERIFY_MULTI
+        elif not cluster_payloads:
+            window_status = None
+
         windows[label] = {
             "new_events": len(matched),
             "status_changes": status_changes,
             "titles": [(e.title or "")[:100] for e in matched[:5]],
             "event_ids": [e.event_id for e in matched[:10]],
+            "clusters": cluster_payloads[:20],
+            "independent_source_n": indep_total,
+            "verification_status": window_status,
         }
 
     # Official/news docs in the longest window — keyword hits (deduped vs events).
@@ -174,12 +319,20 @@ def cut_order_window_slot(
                 "source_id": d.source_id,
                 "url": d.url,
                 "matched_keywords": hit_kw[:6],
+                "is_reprint": bool(d.reprint_of_hash),
             }
         )
+
+    # Longest-window overall verification (prefer 30d if present).
+    primary_window = windows.get("30d") or next(iter(windows.values()), {})
+    overall_verify = primary_window.get("verification_status")
+    overall_indep = int(primary_window.get("independent_source_n") or 0)
 
     total_new = sum(int(w["new_events"]) for w in windows.values())
     collection_run["events_matched_dedup"] = len(seen_ids)
     collection_run["document_hits_n"] = len(document_hits)
+    collection_run["independent_source_n"] = overall_indep
+    collection_run["verification_status"] = overall_verify
     has_evidence = total_new > 0 or len(document_hits) > 0
 
     if coll_status == "ERROR":
@@ -207,6 +360,7 @@ def cut_order_window_slot(
         evidence_status = "AVAILABLE"
         lines = [
             f"{k}: 新增{v['new_events']} / 状态变{v['status_changes']}"
+            f" / 独立源{v.get('independent_source_n', 0)} / {v.get('verification_status')}"
             for k, v in windows.items()
         ]
         display = (
@@ -255,10 +409,16 @@ def cut_order_window_slot(
             "windows": windows,
             "document_hits": document_hits[:20],
             "evidence_status": evidence_status,
+            "verification_status": overall_verify,
+            "independent_source_n": overall_indep,
             "status_legend": {
                 "collection_status": "源是否采到",
                 "evidence_status": "结构化事件证据是否成立",
                 "data_status": "正式结论区是否可用",
+                "verification_status": (
+                    "SINGLE_SOURCE|MULTI_SOURCE_CORROBORATED|"
+                    "OFFICIAL_CONFIRMED|SOURCE_CONFLICT"
+                ),
             },
         },
     )
@@ -268,6 +428,8 @@ def cut_order_window_slot(
         "data_status": data_status,
         "collection_status": coll_status,
         "evidence_status": evidence_status,
+        "verification_status": overall_verify,
+        "independent_source_n": overall_indep,
         "display": display,
         "windows": windows,
         "document_hits": document_hits[:20],
@@ -278,6 +440,6 @@ def cut_order_window_slot(
         "quality": report.to_dict(),
         "note": (
             "仅 COMPLETE 时允许 evidence=NOT_FOUND；"
-            "文档层与结构化事件分列；比例永不编造"
+            "转载不计入独立来源；文档层与结构化事件分列；比例永不编造"
         ),
     }

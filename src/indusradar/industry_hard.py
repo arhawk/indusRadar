@@ -506,18 +506,26 @@ def hard_field_slot(
                 if has_series
                 else "（无连续可比报价，不计算涨跌幅；change_status=UNDETERMINED）"
             )
+            qtype = qrow.quote_type or qrow.channel
+            region = qrow.region or "unknown"
+            terms = qrow.trade_terms or "unknown"
             return {
                 "value": qrow.price,
                 "status": "available",
                 "display": (
                     f"{qrow.product_spec} {qrow.price} {qrow.unit} "
-                    f"({qrow.channel}/{qrow.volume_bucket}) @ {qrow.quote_date.isoformat()}"
+                    f"({qtype}/{qrow.volume_bucket}/{terms}/{region}) "
+                    f"@ {qrow.quote_date.isoformat()}"
                     f"{ch}"
                 ),
                 "field": field_id,
                 "unit": qrow.unit,
                 "currency": qrow.currency,
                 "quote_date": qrow.quote_date.isoformat(),
+                "quote_type": qtype,
+                "quantity": qrow.quantity,
+                "region": region,
+                "trade_terms": terms,
                 "source": qrow.source_id,
                 "source_url": qrow.source_url,
                 "product_spec": qrow.product_spec,

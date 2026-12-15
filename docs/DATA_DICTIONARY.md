@@ -69,12 +69,15 @@ Explicit 800G (etc.) prices parsed from free public text only.
 
 | Column | Meaning |
 |---|---|
-| `product_spec` / `channel` / `volume_bucket` | Comparability group — never cross-average |
+| `product_spec` / `channel` / `volume_bucket` | Coarse group keys |
+| `quote_type` / `quantity` / `region` / `trade_terms` | Comparability extras (default `unknown` / null) |
 | `price` / `currency` / `unit` | Stated quote |
-| `previous_price` / `price_change_pct` | Only vs prior row in the **same** group |
+| `previous_price` / `price_change_pct` | Only vs prior **same full group** with known equal `currency`/`region`/`trade_terms`; else null |
 | `document_id` | `raw_documents.content_hash` |
-| `methodology_version` | From `config/optical_metrics.yaml` |
+| `methodology_version` | From `config/optical_metrics.yaml` (1.3+) |
 | `data_status` | `available` when a number was extracted |
+
+Different `trade_terms` / `region` / `currency` are never compared. Unknown trade terms → no change %.
 
 ## CapEx observations (`capex_observations`)
 
@@ -83,18 +86,22 @@ Cloud-vendor CapEx actuals / guidance from SEC/IR document text.
 | Column | Meaning |
 |---|---|
 | `ticker` / `period` / `metric_kind` | Company × fiscal period × total/ai/guidance |
+| `account_type` | `CASH_CAPEX` / `CAPEX_GUIDANCE` / `LEASE_ADDITIONS` / … |
 | `value` | USD billions when labeled in source text; else null |
-| `yoy_change` / `qoq_change` | Python % vs prior stored period; null if missing |
-| `document_id` | Source `content_hash` — models never overwrite raw docs |
+| `yoy_change` / `qoq_change` | Same account + same period class only; else null / `INVALID_COMPARISON` |
+| `guidance_as_of` | Document date for guidance revision history |
+| `document_id` | Source `content_hash` — each guidance doc kept separately |
+
+Slot buckets: `cash_actuals` / `guidance_history` / `lease_and_aux` (never mix into cash YoY).
 
 ## Optical daily slots (four questions)
 
 | Slot | Answer shape |
 |---|---|
-| 800G最新报价变动 | `pages_scanned` / `numeric_quote_count` / `valid_quote_count`; `change_status=UNDETERMINED` without continuous comparable series; `missing_reason` on `NOT_AVAILABLE` |
-| 1.6T订单传闻/实锤 | combo keywords + `search` meta; statuses `NOT_FOUND`/`PARTIAL`/`ERROR`/`UNKNOWN`/`available` |
-| 海外大厂资本开支传闻 | CapEx with `period_type`/`reported_unit`/`change_status`; missing compare period → `UNDETERMINED` (never `changed=False`) |
-| 砍单/延期传闻（有/无） | `collection_run` + 24h/7d/30d; `NOT_FOUND` only when `collection_status=COMPLETE` |
+| 800G最新报价变动 | `quote_type`/`region`/`trade_terms`; `change_status=UNDETERMINED` without continuous comparable series |
+| 1.6T订单传闻/实锤 | `stage` taxonomy; `outlook_items` separate (管理层预期≠订单); `search.ir_doc_hits` (no paid transcripts) |
+| 海外大厂资本开支传闻 | `cash_actuals` / `guidance_history` / `lease_and_aux`; missing compare → `UNDETERMINED` |
+| 砍单/延期传闻（有/无） | `verification_status` + `independent_source_n`; `NOT_FOUND` only when COMPLETE; ≠确认无风险 |
 
 ## Collection quality runs (`collection_quality_runs`)
 

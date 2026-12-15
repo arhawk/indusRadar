@@ -30,6 +30,15 @@ _QUOTE_PATTERNS = [
         re.IGNORECASE,
     ),
 ]
+_QTY_RE = re.compile(
+    r"(?:qty|quantity|数量|volume\s+of)\s*[：:=\s]*([\d,]+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_TRADE_TERMS_RE = re.compile(r"\b(FOB|CIF|CFR|EXW|DDP|DAP|FCA)\b", re.IGNORECASE)
+_REGION_RE = re.compile(
+    r"\b(China|CN|US|USA|EU|Europe|Asia|Taiwan|Japan|Korea|全球|中国|美国|欧洲)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -46,7 +55,48 @@ class ParsedQuote:
     document_id: str
     source_url: str | None
     notes: str
+    quote_type: str = "unknown"
+    quantity: float | None = None
+    region: str = "unknown"
+    trade_terms: str = "unknown"
     is_mock: bool = False
+
+
+def _norm_unknown(value: str | None, default: str = "unknown") -> str:
+    v = (value or "").strip()
+    return v if v else default
+
+
+def comparable_group_key(q: ParsedQuote | OpticalPriceObservationRow) -> tuple[str, ...]:
+    """Full comparability key — different trade terms / region / currency never share a group."""
+    if isinstance(q, ParsedQuote):
+        return (
+            q.product_spec,
+            _norm_unknown(q.quote_type or q.channel),
+            _norm_unknown(q.volume_bucket),
+            _norm_unknown(q.currency, "USD"),
+            _norm_unknown(q.region),
+            _norm_unknown(q.trade_terms),
+        )
+    return (
+        q.product_spec,
+        _norm_unknown(q.quote_type or q.channel),
+        _norm_unknown(q.volume_bucket),
+        _norm_unknown(q.currency, "USD"),
+        _norm_unknown(q.region),
+        _norm_unknown(q.trade_terms),
+    )
+
+
+def keys_known_and_equal(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """Comparable only when every key matches and trade_terms/region/currency are known."""
+    if a != b:
+        return False
+    # indices: product, type, volume, currency, region, trade_terms
+    for idx in (3, 4, 5):
+        if a[idx] == "unknown":
+            return False
+    return True
 
 
 def parse_optical_quotes_from_text(
@@ -67,7 +117,22 @@ def parse_optical_quotes_from_text(
     if not any(h.lower() in text.lower() for h in hints):
         return []
     out: list[ParsedQuote] = []
-    seen: set[tuple[str, float]] = set()
+    seen: set[tuple[str, float, str, str]] = set()
+    qty: float | None = None
+    qm = _QTY_RE.search(text)
+    if qm:
+        try:
+            qty = float(qm.group(1).replace(",", ""))
+        except ValueError:
+            qty = None
+    trade = "unknown"
+    tm = _TRADE_TERMS_RE.search(text)
+    if tm:
+        trade = tm.group(1).upper()
+    region = "unknown"
+    rm = _REGION_RE.search(text)
+    if rm:
+        region = rm.group(1)
     for pat in _QUOTE_PATTERNS:
         for m in pat.finditer(text):
             raw = m.group("price")
@@ -80,10 +145,6 @@ def parse_optical_quotes_from_text(
             spec = re.sub(r"\s+", "", m.group("spec")).upper()
             if not spec.startswith("800"):
                 spec = "800G"
-            key = (spec, price)
-            if key in seen:
-                continue
-            seen.add(key)
             channel = "asp_press" if "asp" in m.group(0).lower() else "unknown"
             volume = "unknown"
             low = m.group(0).lower()
@@ -91,6 +152,20 @@ def parse_optical_quotes_from_text(
                 volume = "sample"
             elif "volume" in low or "量产" in low:
                 volume = "volume"
+            # Prefer nearby Incoterms/region around the match window.
+            win = text[max(0, m.start() - 80) : min(len(text), m.end() + 80)]
+            local_trade = trade
+            tm2 = _TRADE_TERMS_RE.search(win)
+            if tm2:
+                local_trade = tm2.group(1).upper()
+            local_region = region
+            rm2 = _REGION_RE.search(win)
+            if rm2:
+                local_region = rm2.group(1)
+            key = (spec, price, local_trade, local_region)
+            if key in seen:
+                continue
+            seen.add(key)
             out.append(
                 ParsedQuote(
                     product_spec=spec,
@@ -105,6 +180,10 @@ def parse_optical_quotes_from_text(
                     document_id=document_id or "",
                     source_url=source_url,
                     notes="Parsed from explicit public text; not a continuous series",
+                    quote_type=channel,
+                    quantity=qty,
+                    region=_norm_unknown(local_region),
+                    trade_terms=_norm_unknown(local_trade),
                     is_mock=is_mock,
                 )
             )
@@ -112,19 +191,21 @@ def parse_optical_quotes_from_text(
 
 
 def group_quote_stats(quotes: list[ParsedQuote]) -> list[dict[str, Any]]:
-    """Median/min/max per (product_spec, channel, volume_bucket); no cross-group average."""
-    buckets: dict[tuple[str, str, str], list[ParsedQuote]] = {}
+    """Median/min/max per comparable group; no cross-group average."""
+    buckets: dict[tuple[str, ...], list[ParsedQuote]] = {}
     for q in quotes:
-        key = (q.product_spec, q.channel, q.volume_bucket)
-        buckets.setdefault(key, []).append(q)
+        buckets.setdefault(comparable_group_key(q), []).append(q)
     rows: list[dict[str, Any]] = []
-    for (spec, channel, volume), items in sorted(buckets.items()):
+    for key, items in sorted(buckets.items()):
         prices = [i.price for i in items]
         rows.append(
             {
-                "product_spec": spec,
-                "channel": channel,
-                "volume_bucket": volume,
+                "product_spec": key[0],
+                "channel": key[1],
+                "volume_bucket": key[2],
+                "currency": key[3],
+                "region": key[4],
+                "trade_terms": key[5],
                 "n": len(prices),
                 "median": statistics.median(prices),
                 "min": min(prices),
@@ -147,25 +228,37 @@ def upsert_optical_prices(
     *,
     methodology_version: str,
 ) -> int:
-    """Insert/update quote rows; fill comparable change vs prior same group."""
+    """Insert/update quote rows; change% only for continuous comparable same-group priors."""
     written = 0
     now = datetime.now(timezone.utc)
     for q in quotes:
-        prev_row = session.scalar(
-            select(OpticalPriceObservationRow)
-            .where(
-                OpticalPriceObservationRow.product_spec == q.product_spec,
-                OpticalPriceObservationRow.channel == q.channel,
-                OpticalPriceObservationRow.volume_bucket == q.volume_bucket,
-                OpticalPriceObservationRow.quote_date < q.quote_date,
-                OpticalPriceObservationRow.data_status == "available",
-            )
-            .order_by(OpticalPriceObservationRow.quote_date.desc())
-            .limit(1)
+        q_type = _norm_unknown(q.quote_type or q.channel)
+        region = _norm_unknown(q.region)
+        trade = _norm_unknown(q.trade_terms)
+        currency = _norm_unknown(q.currency, "USD")
+        # Load candidates in same coarse group, then enforce full key + known terms.
+        candidates = list(
+            session.scalars(
+                select(OpticalPriceObservationRow)
+                .where(
+                    OpticalPriceObservationRow.product_spec == q.product_spec,
+                    OpticalPriceObservationRow.channel == q.channel,
+                    OpticalPriceObservationRow.volume_bucket == q.volume_bucket,
+                    OpticalPriceObservationRow.quote_date < q.quote_date,
+                    OpticalPriceObservationRow.data_status == "available",
+                )
+                .order_by(OpticalPriceObservationRow.quote_date.desc())
+            ).all()
         )
+        cur_key = comparable_group_key(q)
+        prev_row = None
+        for cand in candidates:
+            if keys_known_and_equal(cur_key, comparable_group_key(cand)):
+                prev_row = cand
+                break
         prev_price = float(prev_row.price) if prev_row else None
         change = (q.price - prev_price) if prev_price is not None else None
-        change_pct = comparable_change_pct(prev_price, q.price)
+        change_pct = comparable_change_pct(prev_price, q.price) if prev_price is not None else None
         metric_id = hashlib.sha256(
             f"{q.product_spec}|{q.channel}|{q.volume_bucket}|{q.quote_date}|{q.document_id}".encode()
         ).hexdigest()[:24]
@@ -184,6 +277,11 @@ def upsert_optical_prices(
             existing.previous_price = prev_price
             existing.price_change = change
             existing.price_change_pct = change_pct
+            existing.quote_type = q_type
+            existing.quantity = q.quantity
+            existing.region = region
+            existing.trade_terms = trade
+            existing.currency = currency
             existing.fetched_at = now
             existing.data_status = "available"
             written += 1
@@ -195,9 +293,13 @@ def upsert_optical_prices(
                 channel=q.channel,
                 volume_bucket=q.volume_bucket,
                 price=q.price,
-                currency=q.currency,
+                currency=currency,
                 unit=q.unit,
                 quote_date=q.quote_date,
+                quote_type=q_type,
+                quantity=q.quantity,
+                region=region,
+                trade_terms=trade,
                 previous_price=prev_price,
                 price_change=change,
                 price_change_pct=change_pct,

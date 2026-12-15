@@ -165,6 +165,7 @@ def _mk_row(
     definition: str,
     metric_kind: str,
     leases: str = "unknown",
+    guidance_as_of=None,
 ) -> ParsedCapex:
     value = _to_bn(num, scale)
     # Map period_type storage to existing slot vocabulary (quarter|annual|unknown|ytd)
@@ -204,6 +205,7 @@ def _mk_row(
         account_type=account_type,
         verification_status=verification,
         evidence_status="AVAILABLE" if verification != INVALID else "CONFLICTED",
+        guidance_as_of=guidance_as_of if account_type == ACCOUNT_GUIDANCE else None,
     )
 
 
@@ -216,6 +218,7 @@ def extract_cash_capex_sentences(
     document_id: str,
     source_url: str | None,
     definition: str,
+    guidance_as_of=None,
 ) -> list[ParsedCapex]:
     """Extract only high-confidence cash CapEx (and clear auxiliaries) from text."""
     if not text:
@@ -367,6 +370,7 @@ def extract_cash_capex_sentences(
                 definition=definition,
                 metric_kind="guidance_total",
                 leases="unknown",
+                guidance_as_of=guidance_as_of,
             )
         )
 
@@ -613,6 +617,11 @@ def backfill_capex_from_documents(
         if ticker not in want:
             continue
         stats.docs_scanned += 1
+        as_of = None
+        if doc.published_at is not None:
+            as_of = doc.published_at.date()
+        elif doc.fetched_at is not None:
+            as_of = doc.fetched_at.date()
         rows = extract_cash_capex_sentences(
             text,
             ticker=ticker,
@@ -621,11 +630,12 @@ def backfill_capex_from_documents(
             document_id=doc.content_hash or "",
             source_url=doc.url,
             definition=definition,
+            guidance_as_of=as_of,
         )
         stats.rows_extracted += len(rows)
         all_rows.extend(rows)
 
-    # Dedup by (ticker, period, account_type): prefer VERIFIED, then cash-prose over CF table.
+    # Dedup cash/lease by (ticker, period, account_type); guidance keeps every document_id.
     def _rank(r: ParsedCapex) -> tuple[int, int, float]:
         v_rank = {VERIFIED: 2, UNVERIFIED: 1, INVALID: 0}.get(r.verification_status, 0)
         prose = 1 if "cash capital expenditure" in (r.account_label_raw or "").lower() or (
@@ -633,9 +643,12 @@ def backfill_capex_from_documents(
         ) else 0
         return (v_rank, prose, abs(float(r.value or 0)))
 
-    best: dict[tuple[str, str, str], ParsedCapex] = {}
+    best: dict[tuple, ParsedCapex] = {}
     for r in all_rows:
-        key = (r.ticker, r.period, r.account_type)
+        if r.account_type == ACCOUNT_GUIDANCE:
+            key = (r.ticker, r.period, r.account_type, r.document_id or "")
+        else:
+            key = (r.ticker, r.period, r.account_type)
         prev = best.get(key)
         if prev is None or _rank(r) >= _rank(prev):
             best[key] = r

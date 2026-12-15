@@ -6,16 +6,18 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from indusradar.db.models import CapexObservationRow
+from indusradar.optical_metrics.capex_periods import periods_comparable
 from indusradar.optical_metrics.capex_semantics import (
     ACCOUNT_CASH_CAPEX,
     ACCOUNT_DEPRECIATION,
+    ACCOUNT_GUIDANCE,
     ACCOUNT_LEASE_ADDITIONS,
     ACCOUNT_PPE_AP,
     INVALID,
@@ -110,6 +112,7 @@ class ParsedCapex:
     account_type: str = "UNKNOWN"
     verification_status: str = UNVERIFIED
     evidence_status: str = "AVAILABLE"
+    guidance_as_of: date | None = None
 
 
 def _to_billions(num: float, scale: str) -> float:
@@ -178,6 +181,7 @@ def _build_parsed(
     extraction_method: str,
     is_mock: bool,
     definition: str,
+    guidance_as_of: date | None = None,
 ) -> ParsedCapex:
     sem = classify_capex_window(window, label=label or "")
     excerpt = window.strip()[:500]
@@ -187,6 +191,7 @@ def _build_parsed(
     if sem.verification_status == INVALID:
         # Still stored as evidence of extraction; not research-grade cash CapEx.
         evidence_status = "CONFLICTED"
+    as_of = guidance_as_of if sem.account_type == ACCOUNT_GUIDANCE else None
     return ParsedCapex(
         ticker=ticker.upper(),
         company=company,
@@ -201,7 +206,7 @@ def _build_parsed(
         reported_unit=f"USD_{scale.lower()}",
         capex_definition=definition,
         includes_finance_leases=sem.includes_finance_leases,
-        management_guidance=excerpt if sem.account_type == "CAPEX_GUIDANCE" else None,
+        management_guidance=excerpt if sem.account_type == ACCOUNT_GUIDANCE else None,
         source_id=source_id,
         document_id=document_id or "",
         source_url=source_url,
@@ -216,6 +221,7 @@ def _build_parsed(
         account_type=sem.account_type,
         verification_status=sem.verification_status,
         evidence_status=evidence_status,
+        guidance_as_of=as_of,
     )
 
 
@@ -322,6 +328,7 @@ def extract_capex_from_text(
     period_fallback: str = "unknown",
     evidence_grade: str = "E2",
     is_mock: bool = False,
+    guidance_as_of: date | None = None,
 ) -> tuple[list[ParsedCapex], int]:
     """Return (accepted rows, rejected_count).
 
@@ -378,6 +385,7 @@ def extract_capex_from_text(
                 extraction_method="regex_table_header_scale",
                 is_mock=is_mock,
                 definition=definition,
+                guidance_as_of=guidance_as_of,
             )
             key = (period, row.metric_kind, value)
             if key in seen:
@@ -434,6 +442,7 @@ def extract_capex_from_text(
             extraction_method="regex_labeled_capex_usd_scale",
             is_mock=is_mock,
             definition=definition,
+            guidance_as_of=guidance_as_of,
         )
         key = (period, row.metric_kind, value)
         if key in seen:
@@ -483,6 +492,9 @@ def reclassify_existing_capex_rows(session: Session) -> int:
             continue
         # Do not downgrade backfilled VERIFIED cash CapEx via short/ambiguous excerpts.
         if (r.verification_status or "") == VERIFIED and (r.account_type or "") == "CASH_CAPEX":
+            continue
+        # Keep stored guidance revisions — short excerpts may lack the CapEx keyword.
+        if (r.account_type or "") == ACCOUNT_GUIDANCE:
             continue
         sem = reclassify_from_excerpt(excerpt, label=r.account_label_raw or "")
         changed = False
@@ -556,6 +568,25 @@ def upsert_capex_rows(
                 )
                 if not prev or prev.value is None:
                     continue
+                def _ptype_norm(p: str | None) -> str:
+                    x = (p or "unknown").strip().upper()
+                    aliases = {
+                        "QUARTER": "QUARTER",
+                        "Q": "QUARTER",
+                        "YTD": "YTD",
+                        "ANNUAL": "ANNUAL",
+                        "FY": "ANNUAL",
+                        "GUIDANCE": "GUIDANCE",
+                        "UNKNOWN": "UNKNOWN",
+                    }
+                    return aliases.get(x, x if x in aliases.values() else "UNKNOWN")
+
+                if not periods_comparable(
+                    _ptype_norm(r.period_type), _ptype_norm(prev.period_type)
+                ):
+                    change_status = "INVALID_COMPARISON"
+                    yoy = qoq = None
+                    break
                 ok, reason = yoy_comparable(
                     ticker_a=r.ticker,
                     ticker_b=prev.ticker,
@@ -628,6 +659,7 @@ def upsert_capex_rows(
             account_type=r.account_type,
             verification_status=r.verification_status,
             evidence_status=r.evidence_status,
+            guidance_as_of=r.guidance_as_of,
         )
         if existing:
             # Never wipe original excerpt evidence if new excerpt empty.
@@ -635,6 +667,9 @@ def upsert_capex_rows(
                 fields["source_excerpt"] = existing.source_excerpt
             if not fields.get("excerpt") and existing.excerpt:
                 fields["excerpt"] = existing.excerpt
+            # Keep earliest guidance_as_of if new one missing.
+            if fields.get("guidance_as_of") is None and existing.guidance_as_of is not None:
+                fields["guidance_as_of"] = existing.guidance_as_of
             # Never downgrade VERIFIED → weaker status on re-upsert.
             rank = {VERIFIED: 3, UNVERIFIED: 2, UNKNOWN: 1, INVALID: 0}
             old_v = existing.verification_status or ""
@@ -697,6 +732,8 @@ def _row_to_item(r: CapexObservationRow) -> dict[str, Any]:
         "source_excerpt": (r.source_excerpt or r.excerpt or "")[:240],
         "extraction_method": r.extraction_method,
         "url": r.source_url,
+        "document_id": r.document_id,
+        "guidance_as_of": r.guidance_as_of.isoformat() if r.guidance_as_of else None,
     }
 
 
@@ -765,6 +802,17 @@ def capex_slot(session: Session, *, as_of: str | None = None) -> dict[str, Any]:
         if (r.account_type or "") == ACCOUNT_CASH_CAPEX
         and (r.verification_status or "") == UNVERIFIED
     ]
+    # Guidance history — keep every document revision (do not collapse by ticker alone).
+    guidance_rows = [
+        r for r in rows if (r.account_type or "") == ACCOUNT_GUIDANCE
+    ]
+    # Lease / AP / depreciation auxiliaries (never cash YoY).
+    lease_rows = [
+        r
+        for r in rows
+        if (r.account_type or "")
+        in {ACCOUNT_PPE_AP, ACCOUNT_DEPRECIATION, ACCOUNT_LEASE_ADDITIONS}
+    ]
     # Anomaly / non-cash mis-extractions.
     anomaly_rows = [
         r
@@ -786,6 +834,18 @@ def capex_slot(session: Session, *, as_of: str | None = None) -> dict[str, Any]:
     items = [_row_to_item(r) for r in _best(formal_rows)]
     pending_items = [_row_to_item(r) for r in _best(pending_rows)]
     anomaly_items = [_row_to_item(r) for r in _best(anomaly_rows)]
+    guidance_history = sorted(
+        [_row_to_item(r) for r in guidance_rows],
+        key=lambda it: (it.get("guidance_as_of") or "", it.get("ticker") or ""),
+        reverse=True,
+    )
+    lease_and_aux = [_row_to_item(r) for r in _best(lease_rows)]
+    # Strip YoY from lease/aux — never compare into cash conclusions.
+    for it in lease_and_aux:
+        it["yoy_pct"] = None
+        it["qoq_pct"] = None
+        if it["change_status"] not in {"INVALID_COMPARISON"}:
+            it["change_status"] = "UNDETERMINED"
 
     # Strip change conclusions for non-verified / undetermined.
     for it in pending_items:
@@ -805,6 +865,8 @@ def capex_slot(session: Session, *, as_of: str | None = None) -> dict[str, Any]:
         evidence_status = "AVAILABLE"
         missing = None
         display = _format_capex_lines(items)
+        if guidance_history:
+            display += f"；指引历史 {len(guidance_history)} 条（与现金分列）"
         if any(i["change_status"] == "CHANGED" for i in items):
             overall_change = "CHANGED"
         elif any(i["change_status"] == "UNCHANGED" for i in items):
@@ -822,6 +884,12 @@ def capex_slot(session: Session, *, as_of: str | None = None) -> dict[str, Any]:
             f"待核验现金 CapEx {len(pending_items)} 条（不生成变化结论）；"
             f"异常核验区 {len(anomaly_items)} 条"
         )
+        overall_change = "UNDETERMINED"
+    elif guidance_history:
+        data_status = "PARTIAL"
+        evidence_status = "AVAILABLE"
+        missing = "仅有管理层指引，无 VERIFIED 现金 CapEx；指引≠实际现金开支"
+        display = f"指引历史 {len(guidance_history)} 条（无正式现金 CapEx）"
         overall_change = "UNDETERMINED"
     elif anomaly_items:
         data_status = "NOT_AVAILABLE"
@@ -862,6 +930,8 @@ def capex_slot(session: Session, *, as_of: str | None = None) -> dict[str, Any]:
             "formal_n": len(items),
             "pending_n": len(pending_items),
             "anomaly_n": len(anomaly_items),
+            "guidance_n": len(guidance_history),
+            "lease_aux_n": len(lease_and_aux),
             "status_legend": {
                 "collection_status": "COMPLETE|PARTIAL|ERROR — 源是否采到",
                 "evidence_status": "AVAILABLE|NOT_FOUND|UNKNOWN|CONFLICTED — 是否有有效证据",
@@ -879,9 +949,12 @@ def capex_slot(session: Session, *, as_of: str | None = None) -> dict[str, Any]:
         "note": missing
         or (
             "仅 VERIFIED + CASH_CAPEX 进入正式区；"
-            "INVALID/应付/折旧/租赁进异常核验区；UNDETERMINED 不生成变化结论"
+            "指引历史与租赁分列；UNDETERMINED 不生成变化结论"
         ),
         "items": items,
+        "cash_actuals": items,
+        "guidance_history": guidance_history,
+        "lease_and_aux": lease_and_aux,
         "pending_verification": pending_items,
         "anomaly_review": anomaly_items,
         "change_status": overall_change,

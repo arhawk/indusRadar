@@ -30,6 +30,114 @@ _1600G_RE = re.compile(r"\b1600\s*[Gg]\b")
 _BOUNDARY_COMPANIES = {"meta", "aws"}
 _DOC_SOURCE_PREFIXES = ("rss", "cninfo", "company_ir", "sec_edgar")
 
+_IR_DOC_HINTS = (
+    "投资者交流",
+    "投资者关系活动",
+    "业绩说明会",
+    "业绩会",
+    "earnings call",
+    "earnings release",
+    "conference call",
+    "ir activity",
+    "investor day",
+    "analyst day",
+)
+
+STAGE_PRODUCT_RELEASE = "PRODUCT_RELEASE"
+STAGE_SAMPLING = "SAMPLING"
+STAGE_CUSTOMER_VALIDATION = "CUSTOMER_VALIDATION"
+STAGE_ORDER = "ORDER"
+STAGE_MASS_PRODUCTION = "MASS_PRODUCTION"
+STAGE_SHIPMENT = "SHIPMENT"
+STAGE_MANAGEMENT_OUTLOOK = "MANAGEMENT_OUTLOOK"
+STAGE_UNKNOWN = "UNKNOWN"
+
+_OUTLOOK_RE = re.compile(
+    r"(预计|有望|展望|指引|预期|outlook|guidance|expect(?:s|ed|ing)?|"
+    r"plan\s+to|we\s+believe|管理层.*认为)",
+    re.IGNORECASE,
+)
+_SHIPMENT_RE = re.compile(r"(出货|shipment|shipped|shipping|deliver(?:y|ed|ies))", re.I)
+_MASS_RE = re.compile(r"(量产|mass\s+production|volume\s+production|小批量)", re.I)
+_ORDER_RE = re.compile(
+    r"(订单|长协|中标|签约|purchase\s+order|\border\b|contract\s+win|award|合同)",
+    re.I,
+)
+_VALIDATION_RE = re.compile(
+    r"(客户验证|认证|qualification|customer\s+validation|design[- ]in)",
+    re.I,
+)
+_SAMPLE_RE = re.compile(r"(送样|sampling|sample\s+ship)", re.I)
+_RELEASE_RE = re.compile(
+    r"(发布|推出|launch|unveil|announce.{0,20}product|新品|roadmap)",
+    re.I,
+)
+
+_J04_MAP = {
+    "product_release": STAGE_PRODUCT_RELEASE,
+    "product release": STAGE_PRODUCT_RELEASE,
+    "sampling": STAGE_SAMPLING,
+    "sample": STAGE_SAMPLING,
+    "customer_validation": STAGE_CUSTOMER_VALIDATION,
+    "customer validation": STAGE_CUSTOMER_VALIDATION,
+    "qualification": STAGE_CUSTOMER_VALIDATION,
+    "order": STAGE_ORDER,
+    "contract": STAGE_ORDER,
+    "mass_production": STAGE_MASS_PRODUCTION,
+    "mass production": STAGE_MASS_PRODUCTION,
+    "shipment": STAGE_SHIPMENT,
+    "management_outlook": STAGE_MANAGEMENT_OUTLOOK,
+    "management_guidance": STAGE_MANAGEMENT_OUTLOOK,
+    "guidance": STAGE_MANAGEMENT_OUTLOOK,
+}
+
+
+def classify_order_stage(text: str, *, matched_terms: list[str] | None = None) -> str:
+    """Map free text to a single order-lifecycle stage (rules only)."""
+    blob = text or ""
+    if _OUTLOOK_RE.search(blob) and not _ORDER_RE.search(blob):
+        return STAGE_MANAGEMENT_OUTLOOK
+    if _SHIPMENT_RE.search(blob):
+        return STAGE_SHIPMENT
+    if _MASS_RE.search(blob):
+        return STAGE_MASS_PRODUCTION
+    if _ORDER_RE.search(blob):
+        return STAGE_ORDER
+    if _VALIDATION_RE.search(blob):
+        return STAGE_CUSTOMER_VALIDATION
+    if _SAMPLE_RE.search(blob):
+        return STAGE_SAMPLING
+    if _RELEASE_RE.search(blob):
+        return STAGE_PRODUCT_RELEASE
+    joined = " ".join(matched_terms or []).lower()
+    for needle, stage in (
+        ("出货", STAGE_SHIPMENT),
+        ("shipment", STAGE_SHIPMENT),
+        ("量产", STAGE_MASS_PRODUCTION),
+        ("mass production", STAGE_MASS_PRODUCTION),
+        ("订单", STAGE_ORDER),
+        ("order", STAGE_ORDER),
+        ("客户验证", STAGE_CUSTOMER_VALIDATION),
+        ("qualification", STAGE_CUSTOMER_VALIDATION),
+        ("送样", STAGE_SAMPLING),
+        ("sampling", STAGE_SAMPLING),
+        ("发布", STAGE_PRODUCT_RELEASE),
+        ("launch", STAGE_PRODUCT_RELEASE),
+    ):
+        if needle in joined:
+            return stage
+    return STAGE_UNKNOWN
+
+
+def _normalize_j04(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    s = str(raw).strip().lower().replace("-", "_")
+    if s in _J04_MAP:
+        return _J04_MAP[s]
+    s2 = s.replace("_", " ")
+    return _J04_MAP.get(s2)
+
 
 def _grade_bucket(grade: str | None, status: str | None) -> str:
     g = (grade or "").upper()
@@ -96,6 +204,29 @@ def _doc_in_corpus(source_id: str | None) -> bool:
     return "rss" in sid
 
 
+def _is_ir_doc(title: str | None, summary: str | None) -> bool:
+    blob = f"{title or ''} {summary or ''}".lower()
+    return any(h.lower() in blob for h in _IR_DOC_HINTS)
+
+
+def _is_outlook_item(
+    *,
+    stage: str,
+    event_type: str | None,
+    blob: str,
+) -> bool:
+    et = (event_type or "").upper()
+    if et in {"MANAGEMENT_GUIDANCE", "GUIDANCE", "OUTLOOK"}:
+        return True
+    if stage == STAGE_MANAGEMENT_OUTLOOK:
+        return True
+    if stage == STAGE_PRODUCT_RELEASE and not _ORDER_RE.search(blob):
+        return True
+    if _OUTLOOK_RE.search(blob) and not _ORDER_RE.search(blob):
+        return True
+    return False
+
+
 def orders_1p6t_slot(
     session: Session,
     *,
@@ -122,6 +253,7 @@ def orders_1p6t_slot(
     )
     docs_in_window = []
     document_hits: list[dict[str, Any]] = []
+    ir_doc_hits: list[dict[str, Any]] = []
     company_hits: set[str] = set()
     matched_sources: set[str] = set()
     for d in docs:
@@ -135,6 +267,15 @@ def orders_1p6t_slot(
         if not _doc_in_corpus(d.source_id):
             continue
         docs_in_window.append(d)
+        if _is_ir_doc(d.title, d.summary):
+            ir_doc_hits.append(
+                {
+                    "document_id": d.content_hash or "",
+                    "title": (d.title or "")[:160],
+                    "source_id": d.source_id,
+                    "url": d.url,
+                }
+            )
         blob = f"{d.title or ''} {d.summary or ''} {d.content or ''}".lower()
         matched, hit_terms = _match_event(blob, cfg.orders_1p6t)
         if not matched:
@@ -143,6 +284,9 @@ def orders_1p6t_slot(
             if _term_in_blob(blob, k):
                 company_hits.add(k)
         matched_sources.add(d.source_id or "unknown")
+        stage = classify_order_stage(
+            f"{d.title or ''} {d.summary or ''}", matched_terms=hit_terms
+        )
         document_hits.append(
             {
                 "document_id": d.content_hash or "",
@@ -150,6 +294,7 @@ def orders_1p6t_slot(
                 "source_id": d.source_id,
                 "url": d.url,
                 "matched_terms": hit_terms,
+                "stage": stage,
                 # Never invent order amounts from document hits.
                 "order_amount": None,
             }
@@ -168,12 +313,23 @@ def orders_1p6t_slot(
         "sources_failed": failed,
         "documents_in_window": len(docs_in_window),
         "document_hits_n": len(document_hits),
+        "ir_doc_hits": ir_doc_hits[:20],
+        "ir_doc_hits_n": len(ir_doc_hits),
+        "coverage_note": (
+            "公开 IR 覆盖：company_ir RSS / sec_edgar / cninfo 投资者交流类标题；"
+            "不含付费业绩会逐字稿"
+        ),
         "company_hits": sorted(company_hits),
         "matched_sources": sorted(matched_sources),
     }
 
     events = list(session.scalars(select(EventRow)).all())
-    buckets: dict[str, list[dict[str, Any]]] = {"confirmed": [], "media": [], "rumor": []}
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "confirmed": [],
+        "media": [],
+        "rumor": [],
+        "outlook": [],
+    }
     rejected = 0
     for e in events:
         ts = e.event_date or e.first_seen_at or e.created_at
@@ -208,6 +364,16 @@ def orders_1p6t_slot(
                 continue
             amount_unit = m.group(2) or ""
             break
+        stage = STAGE_UNKNOWN
+        try:
+            jev = json.loads(e.jev_summary_json or "{}")
+            stage = _normalize_j04(jev.get("J04_EVENT_STAGE") or jev.get("J04")) or STAGE_UNKNOWN
+        except json.JSONDecodeError:
+            stage = STAGE_UNKNOWN
+        if stage == STAGE_UNKNOWN:
+            stage = classify_order_stage(
+                f"{e.title or ''} {e.summary or ''}", matched_terms=hit_terms
+            )
         item = {
             "event_id": e.event_id,
             "title": (e.title or "")[:160],
@@ -219,19 +385,17 @@ def orders_1p6t_slot(
             "matched_terms": hit_terms,
             "hit_topic": hit_topic,
             "hit_type": hit_type,
-            "stage": None,
+            "stage": stage,
         }
-        try:
-            jev = json.loads(e.jev_summary_json or "{}")
-            item["stage"] = jev.get("J04_EVENT_STAGE") or jev.get("J04")
-        except json.JSONDecodeError:
-            pass
+        if _is_outlook_item(stage=stage, event_type=e.event_type, blob=blob):
+            buckets["outlook"].append(item)
+            continue
         buckets[_grade_bucket(item["evidence_grade"], item["event_status"])].append(item)
 
     counts = {k: len(v) for k, v in buckets.items()}
-    total = sum(counts.values())
+    # Structured order/validation evidence excludes outlook/guidance.
+    total = counts["confirmed"] + counts["media"] + counts["rumor"]
     flat = buckets["confirmed"] + buckets["media"] + buckets["rumor"]
-    # Structured events = order/validation evidence; document hits are CONTEXT only.
     has_structured_evidence = total > 0
     has_document_context = len(document_hits) > 0
 
@@ -244,12 +408,24 @@ def orders_1p6t_slot(
         data_status = "PARTIAL" if coll_status == "PARTIAL" else "AVAILABLE"
         evidence_status = "AVAILABLE"
         display = (
-            f"结构化事件 确认{counts['confirmed']}/媒体{counts['media']}/传闻{counts['rumor']} — "
+            f"结构化事件 确认{counts['confirmed']}/媒体{counts['media']}/传闻{counts['rumor']}"
+            f"/展望{counts['outlook']} — "
             + "；".join(i["title"] for i in flat[:4])
         )
+        if buckets["outlook"]:
+            display += "；管理层预期分列（≠已确认订单）"
         if document_hits:
             display += f"；另有文档层线索 {len(document_hits)} 条（≠事件成立）"
         missing = None
+    elif buckets["outlook"]:
+        data_status = "NOT_AVAILABLE"
+        evidence_status = "UNKNOWN"
+        display = (
+            f"仅有管理层预期/产品发布线索 {counts['outlook']} 条"
+            f"（≠已确认订单）— "
+            + "；".join(i["title"] for i in buckets["outlook"][:4])
+        )
+        missing = "管理层预期/展望不得记为已确认订单"
     elif document_hits:
         # Collection may be COMPLETE, but document hit ≠ event established.
         data_status = "NOT_AVAILABLE"
@@ -301,6 +477,7 @@ def orders_1p6t_slot(
         extras={
             "search": search_meta,
             "document_hits": document_hits[:20],
+            "outlook_items": buckets["outlook"][:20],
             "evidence_status": evidence_status,
             "structured_events_n": total,
             "document_context_n": len(document_hits),
@@ -320,6 +497,7 @@ def orders_1p6t_slot(
         "display": display,
         "counts": counts,
         "items": flat[:20],
+        "outlook_items": buckets["outlook"][:20],
         "document_hits": document_hits[:20],
         "structured_events": flat[:20],
         "has_structured_evidence": has_structured_evidence,
@@ -330,6 +508,6 @@ def orders_1p6t_slot(
         "quality": report.to_dict(),
         "note": (
             "collection≠evidence；文档层命中与结构化事件分列；"
-            "金额仅在原文明确披露时非 null"
+            "管理层预期≠已确认订单；金额仅在原文明确披露时非 null"
         ),
     }

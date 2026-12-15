@@ -151,21 +151,27 @@ def industry_section(
             event_types={"CAPEX", "MANAGEMENT_GUIDANCE", "FINANCIAL_RESULT"},
         ),
     )
-    # Formal / pending / anomaly as independent zone payloads for render (round-6).
+    # Formal / pending / anomaly + guidance/lease buckets (evidence round-5).
     anomaly = capex_struct.get("anomaly_review") or []
     pending = capex_struct.get("pending_verification") or []
-    formal_items = capex_struct.get("items") or []
+    formal_items = capex_struct.get("cash_actuals") or capex_struct.get("items") or []
+    guidance_hist = capex_struct.get("guidance_history") or []
+    lease_aux = capex_struct.get("lease_and_aux") or []
     capex_display: Any = {
         **capex_struct,
         "events": capex_events,
         "zones": {
             "formal": formal_items,
+            "cash_actuals": formal_items,
+            "guidance_history": guidance_hist,
+            "lease_and_aux": lease_aux,
             "pending": pending,
             "anomaly": anomaly,
         },
         # Keep a one-line display for legacy consumers; render prefers zones.
         "display": (
-            f"正式{len(formal_items)}/待核验{len(pending)}/异常{len(anomaly)}"
+            f"现金{len(formal_items)}/指引{len(guidance_hist)}/租赁辅{len(lease_aux)}"
+            f"/待核验{len(pending)}/异常{len(anomaly)}"
             + (f" | 事件线索: {capex_events}" if isinstance(capex_events, str) and capex_events else "")
         ),
     }

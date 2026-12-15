@@ -82,6 +82,14 @@ _CAPEX_EXTRAS: tuple[tuple[str, str], ...] = (
     ("account_type", "VARCHAR(32)"),
     ("verification_status", "VARCHAR(32)"),
     ("evidence_status", "VARCHAR(32)"),
+    ("guidance_as_of", "DATE"),
+)
+
+_OPTICAL_PRICE_EXTRAS: tuple[tuple[str, str], ...] = (
+    ("quote_type", "VARCHAR(64)"),
+    ("quantity", "FLOAT"),
+    ("region", "VARCHAR(64)"),
+    ("trade_terms", "VARCHAR(64)"),
 )
 
 
@@ -136,6 +144,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         _alter_missing(conn, "raw_documents", _RAW_DOCUMENT_EXTRAS)
         _alter_missing(conn, "events", _EVENT_EXTRAS)
         _alter_missing(conn, "capex_observations", _CAPEX_EXTRAS)
+        _alter_missing(conn, "optical_price_observations", _OPTICAL_PRICE_EXTRAS)
 
 
 def _alter_missing(conn, table: str, extras: tuple[tuple[str, str], ...]) -> None:

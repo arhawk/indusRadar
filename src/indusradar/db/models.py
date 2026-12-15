@@ -464,6 +464,13 @@ class OpticalPriceObservationRow(Base):
     currency: Mapped[str] = mapped_column(String(16), nullable=False, default="USD")
     unit: Mapped[str] = mapped_column(String(64), nullable=False, default="USD/module")
     quote_date: Mapped[date] = mapped_column(Date, nullable=False)
+    quote_type: Mapped[str | None] = mapped_column(String(64))
+    # spot | contract | asp_press | unknown — aligned with channel when set
+    quantity: Mapped[float | None] = mapped_column(Float)
+    region: Mapped[str | None] = mapped_column(String(64))
+    # unknown unless disclosed
+    trade_terms: Mapped[str | None] = mapped_column(String(64))
+    # FOB | CIF | DDP | unknown — different terms never compared
     previous_price: Mapped[float | None] = mapped_column(Float)
     price_change: Mapped[float | None] = mapped_column(Float)
     price_change_pct: Mapped[float | None] = mapped_column(Float)
@@ -542,6 +549,8 @@ class CapexObservationRow(Base):
     # VERIFIED | UNVERIFIED | INVALID | UNKNOWN
     evidence_status: Mapped[str | None] = mapped_column(String(32))
     # AVAILABLE | NOT_FOUND | UNKNOWN | CONFLICTED
+    guidance_as_of: Mapped[date | None] = mapped_column(Date)
+    # Document publish/fetch date for CAPEX_GUIDANCE revision history
 
 
 class CollectionQualityRunRow(Base):

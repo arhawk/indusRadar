@@ -88,10 +88,11 @@ def test_comparable_change_same_group_only(tmp_path):
     reset_engine_cache()
     init_db(settings)
     with get_session(settings) as session:
+        # Known trade_terms + region required for continuous comparable change%.
         q1 = ParsedQuote(
             product_spec="800G",
             channel="asp_press",
-            volume_bucket="unknown",
+            volume_bucket="volume",
             price=500,
             currency="USD",
             unit="USD/module",
@@ -101,11 +102,14 @@ def test_comparable_change_same_group_only(tmp_path):
             document_id="d1",
             source_url="https://example.test/1",
             notes="",
+            quote_type="asp_press",
+            region="US",
+            trade_terms="FOB",
         )
         q2 = ParsedQuote(
             product_spec="800G",
             channel="asp_press",
-            volume_bucket="unknown",
+            volume_bucket="volume",
             price=450,
             currency="USD",
             unit="USD/module",
@@ -115,8 +119,11 @@ def test_comparable_change_same_group_only(tmp_path):
             document_id="d2",
             source_url="https://example.test/2",
             notes="",
+            quote_type="asp_press",
+            region="US",
+            trade_terms="FOB",
         )
-        upsert_optical_prices(session, [q1, q2], methodology_version="1.0")
+        upsert_optical_prices(session, [q1, q2], methodology_version="1.3")
         rows = list(session.scalars(select(OpticalPriceObservationRow)).all())
         assert len(rows) == 2
         latest = max(rows, key=lambda r: r.quote_date)
@@ -127,6 +134,7 @@ def test_comparable_change_same_group_only(tmp_path):
         assert slot["status"] == "available"
         assert slot["change_status"] == "CHANGED"
         assert slot["price_change_pct"] is not None
+        assert slot["trade_terms"] == "FOB"
     reset_engine_cache()
 
 

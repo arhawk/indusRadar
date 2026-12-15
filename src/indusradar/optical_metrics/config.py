@@ -22,7 +22,14 @@ class QuoteConfig(BaseModel):
     field_id: str = "optical_800g_quote"
     product_hints: list[str] = Field(default_factory=lambda: ["800G"])
     group_keys: list[str] = Field(
-        default_factory=lambda: ["product_spec", "channel", "volume_bucket"]
+        default_factory=lambda: [
+            "product_spec",
+            "channel",
+            "volume_bucket",
+            "currency",
+            "region",
+            "trade_terms",
+        ]
     )
     channels: list[str] = Field(default_factory=lambda: ["spot", "contract", "asp_press", "unknown"])
     volume_buckets: list[str] = Field(
@@ -104,7 +111,7 @@ class SecExcerptConfig(BaseModel):
 
 
 class OpticalMetricsConfig(BaseModel):
-    methodology_version: str = "1.2"
+    methodology_version: str = "1.3"
     quote: QuoteConfig = Field(default_factory=QuoteConfig)
     capex: CapexConfig = Field(default_factory=CapexConfig)
     orders_1p6t: OrdersConfig = Field(default_factory=OrdersConfig)

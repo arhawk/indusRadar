@@ -137,6 +137,7 @@ def compute_optical_metrics(
             period_fallback=f"FY{pub.year}",
             evidence_grade="E1" if "sec" in sid else "E2",
             is_mock=bool(doc.is_mock),
+            guidance_as_of=pub,
         )
         capex_rejected += rejected
         capex_n += upsert_capex_rows(
@@ -154,19 +155,36 @@ def compute_optical_metrics(
     )
     missing_reason = None
     if quotes:
+        from indusradar.optical_metrics.quote_calc import comparable_group_key, group_quote_stats
+
         by_day = sorted(quotes, key=lambda q: q.quote_date, reverse=True)
         latest_day = by_day[0].quote_date
         day_quotes = [q for q in by_day if q.quote_date == latest_day]
-        prices = [q.price for q in day_quotes]
-        median = sorted(prices)[len(prices) // 2]
-        q0 = day_quotes[0]
+        # One hard row per comparable group — never cross-average trade terms/region.
+        groups = group_quote_stats(day_quotes)
+        # Prefer largest group for the primary industry_hard mirror; keep others in metadata.
+        groups_sorted = sorted(groups, key=lambda g: g["n"], reverse=True)
+        g0 = groups_sorted[0]
+        q0 = next(
+            q
+            for q in day_quotes
+            if comparable_group_key(q)
+            == (
+                g0["product_spec"],
+                g0["channel"],
+                g0["volume_bucket"],
+                g0["currency"],
+                g0["region"],
+                g0["trade_terms"],
+            )
+        )
         hard_rows.append(
             IndustryHardObservation(
                 field_id=FIELD_OPTICAL_800G,
                 observation_date=latest_day,
                 product_spec=q0.product_spec,
-                value=median,
-                currency="USD",
+                value=g0["median"],
+                currency=q0.currency,
                 unit="USD/module",
                 amount_type="quote",
                 data_status="available",
@@ -174,15 +192,27 @@ def compute_optical_metrics(
                 source_id=q0.source_id,
                 source_url=q0.source_url,
                 source_name=q0.source_id,
-                record_key=f"{q0.product_spec}:{q0.channel}:{latest_day.isoformat()}",
+                record_key=(
+                    f"{q0.product_spec}:{q0.channel}:{q0.trade_terms}:"
+                    f"{q0.region}:{latest_day.isoformat()}"
+                ),
                 evidence_grade="E3",
-                title=f"800G public quote median ({len(day_quotes)} mentions)",
-                notes="无连续可比序列时不计算涨跌幅；仅同组前值才有 change%",
+                title=(
+                    f"800G public quote median group n={g0['n']} "
+                    f"({q0.trade_terms}/{q0.region})"
+                ),
+                notes="无连续可比序列时不计算涨跌幅；不同交易条件禁止比较",
                 metadata={
-                    "n": len(day_quotes),
-                    "min": min(prices),
-                    "max": max(prices),
-                    "median": median,
+                    "n": g0["n"],
+                    "min": g0["min"],
+                    "max": g0["max"],
+                    "median": g0["median"],
+                    "quote_type": q0.quote_type,
+                    "region": q0.region,
+                    "trade_terms": q0.trade_terms,
+                    "quantity": q0.quantity,
+                    "group_count": len(groups_sorted),
+                    "groups": groups_sorted[:8],
                     "pages_scanned": pages_scanned,
                     "numeric_quote_count": numeric_quote_count,
                     "valid_quote_count": valid_quote_count,
