@@ -233,8 +233,8 @@ def test_daily_section4_portfolio_gap_d(tmp_path, monkeypatch):
             )
         )
         report = build_daily_report(session, day, settings=settings, use_llm=False)
-        assert report.prompt_version == "daily_outline_v8"
-        port = report.sections["4_一级组合标的当日跟踪"]
+        assert report.prompt_version == "daily_outline_v9"
+        port = report.sections["4_一级组合标的投资跟踪"]
         assert isinstance(port["当日配置判断"], dict)
         assert port["当日配置判断"]["research_only"] is True
         clues = port["分标的线索"]
@@ -244,7 +244,20 @@ def test_daily_section4_portfolio_gap_d(tmp_path, monkeypatch):
         assert xkl["capacity_change"]["status"] == "ok"
         assert xkl["capacity_change"]["evidence_refs"]
         assert xkl["portfolio_status"] in PORTFOLIO_STATUSES
-        assert "研究" in quality_note if (quality_note := report.sections["7_数据质量与来源"]["note"]) else True
-        assert "portfolio_status" in quality_note or "一级组合" in quality_note
+        quality = report.sections["7_研究数据质量与证据完整性"]
+        quality_note = quality.get("note") or quality.get("display") or ""
+        assert "研究" in quality_note or "覆盖" in quality_note
+        assert "research_coverage" in quality
+        xkl_thesis = next(
+            (c for c in clues if c["entity"] == "新凯来"), None
+        )
+        assert xkl_thesis is not None
+        assert xkl_thesis["thesis_status"] in {
+            "STRENGTHENING",
+            "WEAKENING",
+            "UNCHANGED",
+            "UNDETERMINED",
+            "INVALIDATED",
+        }
 
     reset_engine_cache()

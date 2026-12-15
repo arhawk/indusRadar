@@ -304,44 +304,215 @@ def risk_section(
     as_of: date | None = None,
     settings: Any | None = None,
     use_llm: bool = True,
+    entities: list[Any] | None = None,
 ) -> dict[str, Any]:
     """§5 geo/macro risk — Gap E Python rules + Jev class + GPT explain."""
     from indusradar.risk_scores import build_daily_risk_section
 
     day = as_of or date.today()
     return build_daily_risk_section(
-        session, rows, as_of=day, settings=settings, use_llm=use_llm
+        session,
+        rows,
+        as_of=day,
+        settings=settings,
+        use_llm=use_llm,
+        entities=entities,
     )
+
+
+_FUTURE_DATE_RE = __import__("re").compile(
+    r"(20\d{2})[年\-/](\d{1,2})[月\-/](\d{1,2})",
+)
+_DATED_TYPES = frozenset(
+    {"FINANCIAL_RESULT", "EARNINGS", "REGULATION", "POLICY", "PRODUCT_RELEASE"}
+)
+_DATED_KW = ("财报", "业绩会", "业绩说明会", "发布会", "听证", "生效日", "earnings", "fomc")
+_WINDOW_KW = (
+    "送样",
+    "认证",
+    "客户验证",
+    "量产",
+    "出货",
+    "招标",
+    "中标",
+    "sampling",
+    "qualification",
+    "mass production",
+)
+_RISK_CAT_KW = ("出口管制", "实体清单", "砍单", "延期", "指引下调", "cut order", "export")
+
+
+def _parse_future_date(text: str, *, as_of: date) -> date | None:
+    m = _FUTURE_DATE_RE.search(text or "")
+    if not m:
+        return None
+    try:
+        d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+    if d < as_of:
+        return None
+    return d
+
+
+def build_catalyst_section(
+    session: Session,
+    rows: list[EventRow],
+    *,
+    as_of: date,
+    entity_names: list[str] | None = None,
+    limit: int = 8,
+) -> dict[str, Any]:
+    """§6 future catalysts + monitoring metrics — not a dump of past headlines."""
+    from indusradar.research_coverage import load_research_coverage
+
+    cov = load_research_coverage()
+    names = [n.lower() for n in (entity_names or [])]
+    catalysts: list[dict[str, Any]] = []
+
+    for r in rows:
+        blob = f"{r.title or ''} {r.summary or ''}"
+        low = blob.lower()
+        et = (r.event_type or "").upper()
+        refs = [
+            ln.document_id
+            for ln in session.scalars(
+                select(EventEvidenceRow)
+                .where(EventEvidenceRow.event_id == r.event_id)
+                .limit(4)
+            ).all()
+        ]
+        fut = _parse_future_date(blob, as_of=as_of)
+        related = [n for n in (entity_names or []) if n and n.lower() in low]
+
+        # DATED: schedule-like with explicit future date
+        if fut is not None and (
+            et in _DATED_TYPES or any(k.lower() in low for k in _DATED_KW)
+        ):
+            catalysts.append(
+                {
+                    "catalyst_id": f"dated:{r.event_id}",
+                    "catalyst_name": (r.title or "")[:120],
+                    "catalyst_type": "DATED",
+                    "expected_date": fut.isoformat(),
+                    "expected_window": None,
+                    "date_confidence": "HIGH",
+                    "related_entities": related,
+                    "verification_metric": "official_calendar_or_filing",
+                    "positive_scenario": "按期披露且内容强化原有判断",
+                    "negative_scenario": "延期/内容弱于预期或证伪原假设",
+                    "evidence_ids": refs or [r.event_id],
+                    "last_updated_at": (r.last_updated_at or r.created_at or "").isoformat()
+                    if (r.last_updated_at or r.created_at)
+                    else None,
+                }
+            )
+            continue
+
+        # WINDOW: commercialization stages without a firm date — not "tomorrow news"
+        if any(k.lower() in low for k in _WINDOW_KW) and (
+            (r.evidence_grade or "").upper() in {"E1", "E2", "E3", "A", "B", "C"}
+            or (r.importance_score or 0) >= 6
+        ):
+            # Skip pure past-tense completed headlines without forward language
+            if any(x in low for x in ("已完成", "已出货", "已中标", "昨日", "上周")) and fut is None:
+                continue
+            catalysts.append(
+                {
+                    "catalyst_id": f"window:{r.event_id}",
+                    "catalyst_name": (r.title or "")[:120],
+                    "catalyst_type": "WINDOW",
+                    "expected_date": None,
+                    "expected_window": "近期待验证窗口（日期未确认）",
+                    "date_confidence": "LOW",
+                    "related_entities": related,
+                    "verification_metric": "stage_progress_disclosure",
+                    "positive_scenario": "验证/量产/出货进展超预期",
+                    "negative_scenario": "进度推迟或验证失败",
+                    "evidence_ids": refs or [r.event_id],
+                    "last_updated_at": (r.last_updated_at or r.created_at).isoformat()
+                    if (r.last_updated_at or r.created_at)
+                    else None,
+                }
+            )
+            continue
+
+        # RISK_OBSERVE: export / cut / guidance — watch items with evidence
+        if any(k.lower() in low for k in _RISK_CAT_KW) and refs:
+            catalysts.append(
+                {
+                    "catalyst_id": f"risk:{r.event_id}",
+                    "catalyst_name": (r.title or "")[:120],
+                    "catalyst_type": "RISK_OBSERVE",
+                    "expected_date": fut.isoformat() if fut else None,
+                    "expected_window": None if fut else "持续监测",
+                    "date_confidence": "MEDIUM" if fut else "LOW",
+                    "related_entities": related,
+                    "verification_metric": "official_update_or_multi_source",
+                    "positive_scenario": "风险缓和或范围收窄",
+                    "negative_scenario": "风险升级或订单/交付受冲击",
+                    "evidence_ids": refs,
+                    "last_updated_at": (r.last_updated_at or r.created_at).isoformat()
+                    if (r.last_updated_at or r.created_at)
+                    else None,
+                }
+            )
+
+    # Prefer dated, then risk, then window; entity relevance; never invent probability
+    def _rank(c: dict[str, Any]) -> tuple:
+        type_rank = {"DATED": 3, "RISK_OBSERVE": 2, "WINDOW": 1, "DATA_OBSERVE": 0}.get(
+            c["catalyst_type"], 0
+        )
+        ent_hit = 1 if c.get("related_entities") else 0
+        conf = {"HIGH": 2, "MEDIUM": 1, "LOW": 0}.get(c.get("date_confidence") or "", 0)
+        return (type_rank, ent_hit, conf, 1 if c.get("expected_date") else 0)
+
+    catalysts = sorted(catalysts, key=_rank, reverse=True)[:limit]
+
+    monitoring = [
+        {
+            "id": m.id,
+            "name": m.name,
+            "verification_metric": m.verification_metric,
+            "note": "关键观察指标（非已确认催化）",
+        }
+        for m in cov.monitoring_metrics
+    ]
+
+    display_note = None
+    if not catalysts:
+        display_note = (
+            "本期暂无已确认的重大未来催化，继续监测以下关键指标。"
+        )
+
+    return {
+        "标题说明": "未来催化事件与关键观察指标",
+        "catalysts": catalysts,
+        "monitoring_metrics": monitoring,
+        "display_note": display_note,
+        "display": (
+            display_note
+            or "；".join(
+                f"[{c['catalyst_type']}] {c['catalyst_name']}"
+                + (f" @{c['expected_date']}" if c.get("expected_date") else "")
+                for c in catalysts[:5]
+            )
+        ),
+        "_policy": (
+            "禁止把已发生新闻默认写成明日催化；expected_date 未知则为 null；"
+            "不生成伪精确概率。"
+        ),
+    }
 
 
 def catalysts_from_events(rows: list[EventRow], *, limit: int = 5) -> list[str]:
-    """§6 catalyst list from high-importance / high-evidence events."""
-    ranked = sorted(
-        rows,
-        key=lambda r: (
-            r.importance_score is not None,
-            r.importance_score or -1.0,
-            (r.evidence_grade or "E5"),
-        ),
-        reverse=True,
-    )
-    out: list[str] = []
-    for r in ranked:
-        grade = (r.evidence_grade or "").upper()
-        imp = r.importance_score
-        if grade in {"E1", "E2", "E3"} or (imp is not None and imp >= 6.0) or r.gpt_upgraded:
-            out.append(f"跟踪 {event_line(r)}")
-        if len(out) >= limit:
-            break
-    if not out:
-        return [
-            "核对已披露日程与监管文件（无公开日程则本项为 NOT_AVAILABLE）",
-            "观察美股算力相关标的是否延续当日涨跌方向（价格观察，非投资建议）",
-            "补齐产业硬核字段的公开来源（若仍无则保持 NOT_AVAILABLE）",
-        ]
-    while len(out) < 3:
-        out.append("继续核验窗口内高证据事件的后续披露（无新增则保持观察）")
-    return out[:limit]
+    """Backward-compatible string list — prefer build_catalyst_section in daily outline."""
+    # Lightweight: do not invent tomorrow catalysts from past headlines.
+    return [
+        "核对已披露日程与监管文件（无公开日程则本项为 NOT_AVAILABLE）",
+        "监测 800G/1.6T/CapEx/砍单等关键指标（见 monitoring_metrics）",
+        "出口管制与客户指引变化的官方更新（无则保持观察）",
+    ][:limit]
 
 
 def _importance_rank(row: EventRow) -> tuple:
@@ -667,4 +838,215 @@ def legacy_industry_from_events(events: list[Event]) -> dict[str, Any]:
                 {"ai_storage"}, ("英韧", "忆芯", "群联", "主控芯片")
             ),
         },
+    }
+
+
+def build_research_quality_section(
+    session: Session,
+    *,
+    as_of: date,
+    event_rows: list[EventRow],
+    industry: dict[str, Any],
+    missing: list[str],
+    market_as_of: dict[str, Any],
+    price_basis: str,
+    macro_providers: list[str],
+    source_health_lines: list[str],
+    gpt_depth_tally: dict[str, int],
+    entities_enabled: int,
+    entities_expected: int,
+) -> dict[str, Any]:
+    """§7 research coverage, evidence distribution, conclusion limitations."""
+    from indusradar.db.models import DocumentLinkRow, RawDocumentRow, SourceHealthRow
+    from indusradar.research_coverage import load_research_coverage
+
+    cov = load_research_coverage()
+    expected_slots = list(cov.industry_hard_slots)
+    # Count available industry hard slots from §3 optical payloads
+    optical = (industry or {}).get("光模块") or {}
+
+    def _slot_dict(seg: dict[str, Any] | None, key: str) -> dict[str, Any]:
+        raw = (seg or {}).get(key)
+        return raw if isinstance(raw, dict) else {}
+
+    hbm = (industry or {}).get("HBM/存储") or {}
+    equip = (industry or {}).get("半导体设备/材料") or {}
+    q800 = _slot_dict(optical, "800G最新报价变动")
+    o16 = _slot_dict(optical, "1.6T订单传闻/实锤")
+    cap = _slot_dict(optical, "海外大厂资本开支传闻")
+    cut = _slot_dict(optical, "砍单/延期传闻（有/无）")
+    slot_status = {
+        "optical_800g_quote": q800.get("status"),
+        "orders_1p6t": o16.get("evidence_status") or o16.get("status"),
+        "capex": cap.get("evidence_status") or cap.get("data_status") or cap.get("status"),
+        "cut_order": cut.get("evidence_status") or cut.get("status"),
+        "hbm3e_spot_price": _slot_dict(hbm, "HBM3E现货价格波动").get("status"),
+        "domestic_equipment_tender_amount": _slot_dict(equip, "国产设备招标落地金额").get(
+            "status"
+        ),
+        "packaging_utilization": _slot_dict(hbm, "封测稼动率").get("status")
+        or _slot_dict(hbm, "封测稼动率传闻").get("status"),
+    }
+    ok_statuses = {"available", "AVAILABLE", "ok", "SCORED", "PARTIAL"}
+    valid_n = sum(
+        1
+        for s in expected_slots
+        if str(slot_status.get(s.id) or "").upper()
+        in {x.upper() for x in ok_statuses}
+        or str(slot_status.get(s.id) or "") in ok_statuses
+    )
+    uncovered = [
+        s.label
+        for s in expected_slots
+        if str(slot_status.get(s.id) or "").upper()
+        not in {"AVAILABLE", "OK", "SCORED", "PARTIAL"}
+        and str(slot_status.get(s.id) or "") not in ok_statuses
+    ]
+
+    # Evidence distribution with reprint awareness
+    grade_counts = {"E1": 0, "E2": 0, "E3": 0, "E4": 0, "E5": 0, "CONFLICTED": 0}
+    independent_n = 0
+    reprint_n = 0
+    evidenced_events = 0
+    for r in event_rows:
+        grade = (r.evidence_grade or r.evidence_level or "E5").upper()
+        if grade in {"A"}:
+            grade = "E1"
+        elif grade in {"B"}:
+            grade = "E2"
+        elif grade in {"C"}:
+            grade = "E3"
+        elif grade in {"D"}:
+            grade = "E4"
+        if grade not in grade_counts:
+            grade = "E5"
+        if (r.event_status or "").upper() in {"CONFLICTED", "CONTRADICTED"}:
+            grade_counts["CONFLICTED"] += 1
+        else:
+            grade_counts[grade] = grade_counts.get(grade, 0) + 1
+        links = list(
+            session.scalars(
+                select(EventEvidenceRow).where(EventEvidenceRow.event_id == r.event_id).limit(8)
+            ).all()
+        )
+        if not links:
+            continue
+        evidenced_events += 1
+        doc_ids = [ln.document_id for ln in links if ln.document_id]
+        docs = []
+        if doc_ids:
+            docs = list(
+                session.scalars(
+                    select(RawDocumentRow).where(RawDocumentRow.content_hash.in_(doc_ids))
+                ).all()
+            )
+        reprint_hashes = {d.content_hash for d in docs if d.reprint_of_hash}
+        if doc_ids:
+            dlinks = list(
+                session.scalars(
+                    select(DocumentLinkRow).where(
+                        DocumentLinkRow.from_content_hash.in_(doc_ids),
+                        DocumentLinkRow.relation.in_(["reprint_of", "same_body"]),
+                    )
+                ).all()
+            )
+            reprint_hashes |= {ln.from_content_hash for ln in dlinks}
+        indep = 0
+        for ln in links:
+            if ln.document_id in reprint_hashes:
+                reprint_n += 1
+            elif (ln.source_relationship or "").lower() in {"reprint", "same_body"}:
+                reprint_n += 1
+            else:
+                indep += 1
+                independent_n += 1
+        del indep
+
+    health_rows = list(session.scalars(select(SourceHealthRow)).all())
+    expected_prefixes = list(cov.expected_source_prefixes)
+    succeeded: list[str] = []
+    failed: list[str] = []
+    by_id = {r.source_id: r for r in health_rows}
+    for exp in expected_prefixes:
+        matches = [r for sid, r in by_id.items() if sid == exp or sid.startswith(exp + ":")]
+        if not matches:
+            failed.append(exp)
+            continue
+        parent = by_id.get(exp)
+        if parent is not None:
+            (succeeded if parent.ok else failed).append(exp)
+        elif any(m.ok for m in matches):
+            succeeded.append(exp)
+        else:
+            failed.append(exp)
+    expected_n = len(expected_prefixes) or 1
+    success_rate = len(succeeded) / expected_n
+    docs = list(
+        session.scalars(select(RawDocumentRow).where(RawDocumentRow.is_mock.is_(False)).limit(5000)).all()
+    )
+    doc_n = len(docs)
+    dedup_n = len({d.content_hash for d in docs if d.content_hash})
+
+    limitations: list[str] = []
+    if q800.get("change_status") == "UNDETERMINED" or q800.get("status") == "NOT_AVAILABLE":
+        limitations.append("缺乏连续可比的 800G 公开报价（或不满足可比交易条件）")
+    if not (cap.get("cash_actuals") or cap.get("items")):
+        limitations.append("CapEx 缺少已验证现金数据进入正式结论区")
+    if not o16.get("has_structured_evidence"):
+        limitations.append("1.6T 缺少结构化订单/客户验证证据")
+    if cut.get("evidence_status") == "NOT_FOUND":
+        limitations.append(
+            "砍单监测未发现公开事件，但不能确认产业不存在砍单风险"
+        )
+    if any("行情" in m or "market" in m.lower() or "history" in m.lower() for m in missing):
+        limitations.append("行情数据历史覆盖不足，暂不支持稳定预期差判断")
+    if failed and not succeeded:
+        limitations.append("预定数据源采集失败，研究结论覆盖受限")
+    if not limitations:
+        limitations.append("本期关键槽位可用；仍须区分事实/传闻/推断")
+
+    return {
+        "标题说明": "研究数据质量、证据完整性与结论限制",
+        "research_coverage": {
+            "entities_covered": entities_enabled,
+            "entities_expected": entities_expected,
+            "industry_slots_valid": valid_n,
+            "industry_slots_expected": len(expected_slots),
+            "evidenced_events": evidenced_events,
+            "uncovered_areas": uncovered,
+            "note": "分母来自 config/research_coverage.yaml / watchlist；成功率≠证据完整度",
+        },
+        "evidence_distribution": {
+            **grade_counts,
+            "independent_evidence_links": independent_n,
+            "reprint_evidence_links": reprint_n,
+            "note": "转载不计入独立证据数量",
+        },
+        "source_health_summary": {
+            "sources_expected": len(expected_prefixes),
+            "sources_succeeded": len(succeeded),
+            "sources_failed": len(failed),
+            "success_rate": round(success_rate, 3),
+            "documents_collected": doc_n,
+            "documents_after_dedup": dedup_n,
+            "as_of": as_of.isoformat(),
+            "lines": source_health_lines[:40],
+            "note": "来源成功率仅为采集健康指标，不等于信息完整度",
+        },
+        "conclusion_limitations": limitations,
+        "missing_fields": list(missing),
+        "events_in_window": len(event_rows),
+        "market_as_of": market_as_of,
+        "price_basis": price_basis,
+        "macro_providers": macro_providers,
+        "gpt_depth_tally": gpt_depth_tally,
+        "display": (
+            f"覆盖 实体{entities_enabled}/{entities_expected} "
+            f"产业槽{valid_n}/{len(expected_slots)}；"
+            f"独立证据链{independent_n}；局限{len(limitations)}条"
+        ),
+        "note": (
+            "研究覆盖 ≠ 采集成功；证据完整性看独立源与等级分布；"
+            "缺失/未披露/未检索到/采集失败分列；不把缺失数据写成已确认结论。"
+        ),
     }

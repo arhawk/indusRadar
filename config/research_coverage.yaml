@@ -1,0 +1,75 @@
+# Expected coverage denominators for daily §7 research_coverage.
+# Counts are configuration expectations — never invent numerators.
+
+entities_expected_from: watchlist_enabled
+
+industry_hard_slots:
+  - id: optical_800g_quote
+    label: 800G公开报价
+  - id: orders_1p6t
+    label: 1.6T订单/验证证据
+  - id: capex
+    label: 海外大厂CapEx
+  - id: cut_order
+    label: 砍单/延期监测
+  - id: hbm3e_spot_price
+    label: HBM3E现货价格
+  - id: domestic_equipment_tender_amount
+    label: 国内设备招标金额
+  - id: packaging_utilization
+    label: 先进封装稼动率
+
+expected_source_prefixes:
+  - rss_news
+  - cninfo_filings
+  - sec_edgar
+  - company_ir
+  - official_policy
+  - optical_quote
+  - market_us
+  - market_cn
+
+risk_transmission_paths:
+  overseas_cut:
+    - path: AI计算硬件
+      default_class: RESEARCH_INFERENCE
+    - path: 光模块与光芯片
+      default_class: RESEARCH_INFERENCE
+    - path: 半导体设备与材料
+      default_class: RESEARCH_INFERENCE
+    - path: 国产替代和本土算力
+      default_class: RESEARCH_INFERENCE
+  fed_liquidity:
+    - path: AI计算硬件
+      default_class: RESEARCH_INFERENCE
+    - path: HBM与先进封装
+      default_class: RESEARCH_INFERENCE
+  overseas_order_cut:
+    - path: 光模块与光芯片
+      default_class: RESEARCH_INFERENCE
+    - path: AI计算硬件
+      default_class: RESEARCH_INFERENCE
+    - path: HBM与先进封装
+      default_class: RESEARCH_INFERENCE
+  domestic_hedge:
+    - path: 国产替代和本土算力
+      default_class: RESEARCH_INFERENCE
+    - path: 半导体设备与材料
+      default_class: RESEARCH_INFERENCE
+
+monitoring_metrics:
+  - id: optical_800g
+    name: 800G公开报价连续性
+    verification_metric: comparable_quote_series
+  - id: optical_1p6t
+    name: 1.6T商业化/订单结构化证据
+    verification_metric: structured_order_events
+  - id: overseas_capex
+    name: 海外大厂已验证现金CapEx
+    verification_metric: verified_cash_capex
+  - id: cut_order_monitor
+    name: 砍单/延期公开事件监测
+    verification_metric: cut_delay_windows
+  - id: hbm_price
+    name: HBM公开价格/供需线索
+    verification_metric: hbm_hard_field

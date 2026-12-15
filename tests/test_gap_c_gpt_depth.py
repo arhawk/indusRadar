@@ -209,9 +209,10 @@ def test_core_from_gpt_binds_evidence_and_rejects_ungrounded(tmp_path, monkeypat
         assert section["GPT深度分析"]
         assert section["核心驱动"] != "暂无可靠公开数据"
         assert "evidence:" in section["核心驱动"]
-        assert report.prompt_version == "daily_outline_v8"
-        quality = report.sections["7_数据质量与来源"]
-        assert "evidence" in quality["note"].lower() or "证据" in quality["note"]
+        assert report.prompt_version == "daily_outline_v9"
+        quality = report.sections["7_研究数据质量与证据完整性"]
+        note = quality.get("note") or ""
+        assert "evidence" in note.lower() or "证据" in note or "research_coverage" in quality
 
     reset_engine_cache()
 

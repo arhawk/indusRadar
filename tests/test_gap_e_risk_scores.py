@@ -293,8 +293,8 @@ def test_daily_report_wires_risk_scores(tmp_path, monkeypatch):
         )
         _add_evidence(session, "EVT-e-daily", now)
         report = build_daily_report(session, day, settings=settings, use_llm=False)
-        assert report.prompt_version == "daily_outline_v8"
-        risk = report.sections["5_地缘风险当日观察"]
+        assert report.prompt_version == "daily_outline_v9"
+        risk = report.sections["5_宏观环境地缘风险与组合影响"]
         assert risk["海外切割风险"]["score_status"] == "SCORED"
         assert risk["海外切割风险"]["rule_version"] == RULE_VERSION
         # Soft LLM must not wipe scores when regenerating with soft fields

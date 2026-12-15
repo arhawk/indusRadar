@@ -19,7 +19,8 @@ from indusradar.db.models import (
 )
 from indusradar.llm.deepseek import DeepSeekClient
 from indusradar.reports.daily_slots import (
-    catalysts_from_events,
+    build_catalyst_section,
+    build_research_quality_section,
     core_from_gpt,
     ensure_gpt_depth_for_events,
     industry_section,
@@ -42,20 +43,27 @@ from indusradar.reports.status import MISSING_SOFT, NO_NEW, NOT_AVAILABLE_ZH
 from indusradar.schemas import DailyReport, Evidence, EvidenceLevel, Event
 from indusradar.settings import Settings, get_settings
 
-PROMPT_VERSION = "daily_outline_v8"
+PROMPT_VERSION = "daily_outline_v9"
 MISSING = MISSING_SOFT  # backward-compatible alias for soft slots
 
-# Word-template chapter order (日报部分) — master §17 maps to these keys
+# Word-template chapter order (日报部分) — research upgrade §4–§7 keys
 OUTLINE_ORDER = [
     "1_当日核心结论",
     "2_市场核心数据",
     "3_产业当日真实数据",
-    "4_一级组合标的当日跟踪",
-    "5_地缘风险当日观察",
-    "6_明日重点催化与观察清单",
-    "7_数据质量与来源",
+    "4_一级组合标的投资跟踪",
+    "5_宏观环境地缘风险与组合影响",
+    "6_未来催化事件与关键观察",
+    "7_研究数据质量与证据完整性",
     "固定备注池",
 ]
+# Legacy keys still accepted by render for historical report JSON
+LEGACY_SECTION_ALIASES = {
+    "4_一级组合标的当日跟踪": "4_一级组合标的投资跟踪",
+    "5_地缘风险当日观察": "5_宏观环境地缘风险与组合影响",
+    "6_明日重点催化与观察清单": "6_未来催化事件与关键观察",
+    "7_数据质量与来源": "7_研究数据质量与证据完整性",
+}
 
 
 def build_daily_report(
@@ -105,21 +113,33 @@ def build_daily_report(
                 continue
             if k == "盘面情绪" or cur in (None, "", MISSING, NOT_AVAILABLE_ZH):
                 core[k] = v
-    cats = outline.get("6_明日重点催化与观察清单")
-    if soft.get("catalysts") and cats in ([MISSING], None, []):
-        outline["6_明日重点催化与观察清单"] = soft["catalysts"]
+    # §6 structured catalysts from Python — never let soft LLM replace the dict
+    cats = outline.get("6_未来催化事件与关键观察")
+    if (
+        soft.get("catalysts")
+        and isinstance(soft["catalysts"], list)
+        and not isinstance(cats, dict)
+        and cats in ([MISSING], None, [])
+    ):
+        outline["6_未来催化事件与关键观察"] = soft["catalysts"]
     if soft.get("geo_notes"):
-        risk = outline["5_地缘风险当日观察"]
-        # Gap E: soft LLM may only fill empty 说明 — never touch rule score slots
+        risk = outline.get("5_宏观环境地缘风险与组合影响") or {}
+        # Soft LLM may only fill empty 说明 — never touch rule score / transmission slots
         if isinstance(risk, dict) and not risk.get("说明"):
             risk["说明"] = soft["geo_notes"]
     if soft.get("primary_signals") and isinstance(soft["primary_signals"], dict):
-        port = outline["4_一级组合标的当日跟踪"]
-        # Gap D: do not let soft LLM overwrite evidence-bound / structured slots
+        port = outline.get("4_一级组合标的投资跟踪") or {}
         locked_keys = {
             "分标的线索",
             "当日配置判断",
             "估值/订单/客户/产能最新变化",
+            "投资逻辑状态汇总",
+            "今日新增正面信号",
+            "今日新增负面信号",
+            "research_frame",
+            "thesis_status",
+            "ops",
+            "portfolio_status",
             "_policy",
         }
         for k, v in soft["primary_signals"].items():
@@ -131,7 +151,6 @@ def build_daily_report(
                 [NO_NEW],
                 [NO_EVIDENCE_JUDGMENT],
             )
-            # Non-empty structured lists (traceable signals) stay locked
             if isinstance(slot, list) and slot and slot != [NO_EVIDENCE_JUDGMENT]:
                 continue
             if empty:
@@ -238,8 +257,14 @@ def build_outline(
         as_of=trade_date,
         settings=settings,
         use_llm=run_gpt_depth,
+        entities=entities,
     )
-    catalysts = catalysts_from_events(event_rows)
+    catalysts = build_catalyst_section(
+        session,
+        event_rows,
+        as_of=trade_date,
+        entity_names=[e.name for e in entities],
+    )
 
     # Gap C: selective GPT depth for high E/I window events → §1 conclusions
     gpt_depth_tally: dict[str, int] = {}
@@ -277,41 +302,35 @@ def build_outline(
         if k in core_seed or k == "GPT深度分析":
             core_seed[k] = v
 
+    quality = build_research_quality_section(
+        session,
+        as_of=trade_date,
+        event_rows=event_rows,
+        industry=industry,
+        missing=list(missing),
+        market_as_of=market_as_of_map(session, trade_date),
+        price_basis="CN share_unadj; US yfinance auto_adjust=False (unadjusted)",
+        macro_providers=list(
+            {
+                *([dgs2.provider] if dgs2 else []),
+                *([dgs10.provider] if dgs10 else []),
+                *([dollar.provider] if dollar else []),
+            }
+        ),
+        source_health_lines=_source_health_lines(session),
+        gpt_depth_tally=gpt_depth_tally,
+        entities_enabled=len(entities),
+        entities_expected=len(entities),
+    )
+
     outline: dict[str, Any] = {
         "1_当日核心结论": core_seed,
         "2_市场核心数据": outline_market_core_from_viz(market_viz),
         "3_产业当日真实数据": industry,
-        "4_一级组合标的当日跟踪": portfolio,
-        "5_地缘风险当日观察": risk,
-        "6_明日重点催化与观察清单": catalysts,
-        "7_数据质量与来源": {
-            "missing_fields": list(missing),
-            "events_in_window": len(events),
-            "period_new_events": len(period_new),
-            "event_library_rows": len(event_rows),
-            "market_as_of": market_as_of_map(session, trade_date),
-            "price_basis": "CN share_unadj; US yfinance auto_adjust=False (unadjusted)",
-            "macro_providers": list(
-                {
-                    *([dgs2.provider] if dgs2 else []),
-                    *([dgs10.provider] if dgs10 else []),
-                    *([dollar.provider] if dollar else []),
-                }
-            ),
-            "source_health": _source_health_lines(session),
-            "gpt_depth_tally": gpt_depth_tally,
-            "note": (
-                "数字仅来自采集/确定性计算；"
-                f"产业硬核缺失→{NOT_AVAILABLE_ZH}；窗口内无新增披露→{NO_NEW}。"
-                "高 E/I 事件的 GPT 深度结论须绑定 evidence；无证据→"
-                f"{NO_EVIDENCE_JUDGMENT}/{NOT_AVAILABLE_ZH}。"
-                "一级组合信号须可追溯；订单/客户/产能无证据→NOT_AVAILABLE；"
-                "portfolio_status 仅研究向 HOLD/WATCH，不自动交易。"
-                "§5 四类风险：Python 规则分（risk_rules_v1）+ Jev 分类；"
-                "无证据/宏观点不足→NOT_AVAILABLE；GPT 只解释不改分。"
-                "Jev/GPT 不修改行情原始数据。"
-            ),
-        },
+        "4_一级组合标的投资跟踪": portfolio,
+        "5_宏观环境地缘风险与组合影响": risk,
+        "6_未来催化事件与关键观察": catalysts,
+        "7_研究数据质量与证据完整性": quality,
         "固定备注池": {
             "source": "user_supplied_framework",
             "disclaimer": "研究框架备注（用户提供，未独立验证）",
@@ -375,14 +394,10 @@ def _soft_fallback(outline: dict[str, Any]) -> dict[str, Any]:
             "当日最大超预期点": NO_EVIDENCE_JUDGMENT,
             "当日最大利空点": NO_EVIDENCE_JUDGMENT,
         },
-        "catalysts": [
-            "核对已披露日程与监管文件（无公开日程则本项为 NOT_AVAILABLE）",
-            "观察美股算力相关标的是否延续当日涨跌方向（价格观察，非投资建议）",
-            "补齐产业硬核字段的公开来源（若仍无则保持 NOT_AVAILABLE）",
-        ],
+        "catalysts": None,  # never replace structured §6 dict
         "geo_notes": (
-            "风险分由 Python 规则评分（有证据才出 0–10）；"
-            "软性说明仅补充上下文，不得改写 score。"
+            "风险分由 Python 规则评分（有证据才出 0–10，非真实概率）；"
+            "软性说明仅补充上下文，不得改写 score / transmission / exposure。"
         ),
         "primary_signals": {},
     }

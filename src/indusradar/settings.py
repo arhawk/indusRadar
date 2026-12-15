@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     sources_path: str = str(REPO_ROOT / "config" / "sources.example.yaml")
     index_definitions_path: str = str(REPO_ROOT / "config" / "index_definitions.yaml")
     optical_metrics_path: str = str(REPO_ROOT / "config" / "optical_metrics.yaml")
+    research_coverage_path: str = str(REPO_ROOT / "config" / "research_coverage.yaml")
 
     @property
     def llm_configured(self) -> bool:

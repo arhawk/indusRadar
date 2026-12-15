@@ -104,12 +104,12 @@ def test_build_daily_report_sections_and_soft_fail(tmp_path, monkeypatch):
         assert "1_当日核心结论" in report.sections
         assert "2_市场核心数据" in report.sections
         assert "3_产业当日真实数据" in report.sections
-        assert "4_一级组合标的当日跟踪" in report.sections
-        assert "5_地缘风险当日观察" in report.sections
-        assert "6_明日重点催化与观察清单" in report.sections
+        assert "4_一级组合标的投资跟踪" in report.sections
+        assert "5_宏观环境地缘风险与组合影响" in report.sections
+        assert "6_未来催化事件与关键观察" in report.sections
         industry = report.sections["3_产业当日真实数据"]
         assert industry["光模块"]["800G最新报价变动"]["status"] == "NOT_AVAILABLE"
-        risk = report.sections["5_地缘风险当日观察"]
+        risk = report.sections["5_宏观环境地缘风险与组合影响"]
         # Gap E: evidenced export-control event → Python rule score (not invented mid default)
         assert risk["海外切割风险"]["score"] is not None
         assert 0.0 <= float(risk["海外切割风险"]["score"]) <= 10.0
@@ -122,7 +122,7 @@ def test_build_daily_report_sections_and_soft_fail(tmp_path, monkeypatch):
         # Historical regenerate: same date again appends another ReportRun
         report2 = build_daily_report(session, day, settings=settings, use_llm=False)
         assert report2.report_id == report.report_id
-        assert report2.prompt_version == "daily_outline_v8"
+        assert report2.prompt_version == "daily_outline_v9"
 
     reset_engine_cache()
 

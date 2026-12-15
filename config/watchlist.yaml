@@ -134,17 +134,29 @@ markets:
 
 entities:
   - name: 新凯来
-    entity_type: unknown
+    entity_type: equipment
     aliases: []
     ticker: ""
     tracking_mode: news_only
     enabled: true
+    chain_position: 半导体设备（国产替代底座）
+    products: ["刻蚀/沉积等工艺设备（公开口径以公司披露为准）"]
+    research_logic: 设备为自主可控底座，紧张环境下刚性需求抬升；兑现节奏偏慢。
+    demand_drivers: ["国产替代", "先进制程扩产", "出口管制下的本土产能"]
+    core_risks: ["验证与导入周期长", "客户集中", "技术追赶不确定性"]
+    research_hypothesis: 设备赛道为最后自主底座，越紧张越刚需，短期慢、长期确定性最强。（用户研究假设，未独立验证）
   - name: 寅谱
-    entity_type: unknown
+    entity_type: storage
     aliases: []
     ticker: ""
     tracking_mode: news_only
     enabled: true
+    chain_position: AI SSD / 推理侧存储架构
+    products: ["AI SSD 相关方案（公开口径以公司披露为准）"]
+    research_logic: AI SSD 服务推理成本曲线，与 GPU 互补而非替代。
+    demand_drivers: ["推理算力扩张", "存储带宽与成本优化"]
+    core_risks: ["客户导入进度", "与通用 SSD 差异被低估/高估", "竞争格局"]
+    research_hypothesis: AI SSD 不替代 GPU，是推理算力成本最优解；寅谱路线为架构级差异。（用户研究假设，未独立验证）
   - name: 算苗
     entity_type: unknown
     aliases: []

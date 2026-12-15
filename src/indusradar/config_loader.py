@@ -67,6 +67,13 @@ class EntityConfig(BaseModel):
     tracking_mode: str = "news_only"
     enabled: bool = True
     note: str | None = None
+    # Optional research frame (daily §4) — empty → NOT_AVAILABLE; never invent.
+    chain_position: str | None = None
+    products: list[str] = Field(default_factory=list)
+    research_logic: str | None = None
+    demand_drivers: list[str] = Field(default_factory=list)
+    core_risks: list[str] = Field(default_factory=list)
+    research_hypothesis: str | None = None
 
 
 class TopicConfig(BaseModel):

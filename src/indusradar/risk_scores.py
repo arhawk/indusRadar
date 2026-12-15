@@ -198,6 +198,13 @@ class RiskScoreResult:
             "note": self.note,
             "gpt_explain": self.gpt_explain,
             "gpt_explain_status": self.gpt_explain_status,
+            # Research upgrade fields (filled by enrich_risk_slot)
+            "score_change": None,
+            "prior_score_status": None,
+            "change_status": "UNDETERMINED",
+            "transmission_mechanism": [],
+            "portfolio_exposure": [],
+            "pending_verification": None,
         }
 
 
@@ -957,6 +964,170 @@ def _strip_unknown_amounts(text: str, payload: dict[str, Any]) -> str:
     return out
 
 
+def _path_hit_class(rows: list[EventRow], path: str, key: RiskKey) -> str:
+    """DIRECT if evidenced event hits risk+path keywords; else INDIRECT/INFERENCE/UNKNOWN."""
+    path_kw = {
+        "AI计算硬件": ("gpu", "算力", "nvidia", "训练", "推理服务器"),
+        "光模块与光芯片": ("光模块", "800g", "1.6t", "光芯片", "cpo", "硅光"),
+        "HBM与先进封装": ("hbm", "cowos", "先进封装", "封测"),
+        "半导体设备与材料": ("设备", "光刻", "刻蚀", "材料", "新凯来"),
+        "国产替代和本土算力": ("国产替代", "本土", "政企", "信创", "大基金"),
+    }.get(path, ())
+    kw_map = {
+        "overseas_cut": CUT_KEYWORDS,
+        "fed_liquidity": FED_KEYWORDS,
+        "overseas_order_cut": ORDER_KEYWORDS,
+        "domestic_hedge": POLICY_KEYWORDS,
+    }
+    risk_kw = kw_map.get(key, ())
+    evidenced = False
+    path_hit = False
+    for r in rows:
+        blob = f"{r.title or ''} {r.summary or ''}".lower()
+        has_risk = any(k.lower() in blob for k in risk_kw) or (
+            (r.event_type or "").upper() in (
+                CUT_TYPES | ORDER_TYPES | POLICY_TYPES | frozenset({"EXPORT_RESTRICTION"})
+            )
+        )
+        if not has_risk:
+            continue
+        refs_ok = True  # classify_event_features already filters; use grade as proxy
+        grade = (r.evidence_grade or "").upper()
+        if grade in {"E1", "E2", "E3", "A", "B", "C"}:
+            evidenced = True
+        if any(p.lower() in blob for p in path_kw):
+            path_hit = True
+            if grade in {"E1", "E2", "A", "B"}:
+                return "DIRECT_EVIDENCE"
+    if evidenced and path_hit:
+        return "INDIRECT_EVIDENCE"
+    if evidenced:
+        return "RESEARCH_INFERENCE"
+    return "UNKNOWN"
+
+
+def enrich_risk_slot(
+    session: Session,
+    rows: list[EventRow],
+    key: RiskKey,
+    slot: dict[str, Any],
+    *,
+    as_of: date,
+    entities: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Attach prior delta, transmission paths, portfolio exposure (no score rewrite)."""
+    from indusradar.portfolio import entity_match_terms, event_mentions_entity
+    from indusradar.research_coverage import load_research_coverage
+
+    prior = score_risk(session, rows, key, as_of=as_of - timedelta(days=1))
+    slot["prior_score_status"] = prior.score_status
+    if (
+        slot.get("score") is not None
+        and prior.score is not None
+        and slot.get("score_status") == "SCORED"
+        and prior.score_status == "SCORED"
+    ):
+        slot["score_change"] = float(slot["score"]) - float(prior.score)
+        slot["change_status"] = (
+            "CHANGED" if abs(slot["score_change"]) > 1e-9 else "UNCHANGED"
+        )
+    else:
+        slot["score_change"] = None
+        slot["change_status"] = "UNDETERMINED"
+
+    cov = load_research_coverage()
+    paths = cov.risk_transmission_paths.get(key) or []
+    mechanisms = []
+    for p in paths:
+        evidence_class = _path_hit_class(rows, p.path, key)
+        if evidence_class == "UNKNOWN" and p.default_class:
+            # Keep UNKNOWN when no window evidence; otherwise use default only as inference tag
+            evidence_class = (
+                "RESEARCH_INFERENCE"
+                if p.default_class == "RESEARCH_INFERENCE"
+                else "UNKNOWN"
+            )
+            if not any(
+                any(k.lower() in f"{r.title or ''} {r.summary or ''}".lower() for k in (
+                    CUT_KEYWORDS if key == "overseas_cut" else
+                    FED_KEYWORDS if key == "fed_liquidity" else
+                    ORDER_KEYWORDS if key == "overseas_order_cut" else
+                    POLICY_KEYWORDS
+                ))
+                for r in rows
+            ):
+                evidence_class = "UNKNOWN"
+        mechanisms.append(
+            {
+                "path": p.path,
+                "evidence_class": evidence_class,
+                "note": (
+                    "规则映射+窗口事件命中；非概率"
+                    if evidence_class != "UNKNOWN"
+                    else "窗口内无路径相关证据"
+                ),
+            }
+        )
+    slot["transmission_mechanism"] = mechanisms
+
+    exposures: list[dict[str, Any]] = []
+    kw_map = {
+        "overseas_cut": CUT_KEYWORDS,
+        "fed_liquidity": FED_KEYWORDS,
+        "overseas_order_cut": ORDER_KEYWORDS,
+        "domestic_hedge": POLICY_KEYWORDS,
+    }
+    risk_kw = kw_map.get(key, ())
+    for ent in entities or []:
+        terms = entity_match_terms(ent)
+        hits = [r for r in rows if event_mentions_entity(r, terms)]
+        linked = []
+        for r in hits:
+            blob = f"{r.title or ''} {r.summary or ''}".lower()
+            if any(k.lower() in blob for k in risk_kw) or (
+                (r.event_type or "").upper()
+                in (CUT_TYPES | ORDER_TYPES | frozenset({"EXPORT_RESTRICTION", "REGULATION"}))
+            ):
+                if evidence_refs_for(session, r.event_id, limit=1):
+                    linked.append(r)
+        if not linked:
+            continue
+        top = linked[0]
+        direction = (top.impact_direction or top.direction or "uncertain").upper()
+        exposures.append(
+            {
+                "entity": getattr(ent, "name", str(ent)),
+                "business_link": (top.event_type or "related_event"),
+                "direction": direction,
+                "evidence_ids": [r.event_id for r in linked[:4]],
+                "unverified_conditions": [],
+            }
+        )
+    slot["portfolio_exposure"] = exposures
+    if not exposures:
+        slot["pending_verification"] = (
+            "仅行业层面风险描述；无公司级证据，不强行关联一级组合标的"
+        )
+    elif slot.get("score_status") != "SCORED":
+        slot["pending_verification"] = "有线索但风险分未成立，覆盖不足"
+    else:
+        slot["pending_verification"] = None
+
+    # Display: event → change → transmission → exposure → pending
+    slot["research_flow"] = {
+        "风险事件": list(slot.get("events") or [])[:5],
+        "风险变化": {
+            "score": slot.get("score"),
+            "score_change": slot.get("score_change"),
+            "change_status": slot.get("change_status"),
+        },
+        "传导机制": slot["transmission_mechanism"],
+        "组合影响": slot["portfolio_exposure"],
+        "待验证事项": slot["pending_verification"],
+    }
+    return slot
+
+
 def build_daily_risk_section(
     session: Session,
     rows: list[EventRow],
@@ -964,22 +1135,34 @@ def build_daily_risk_section(
     as_of: date,
     settings: Settings | None = None,
     use_llm: bool = True,
+    entities: list[Any] | None = None,
 ) -> dict[str, Any]:
     """Daily §5 — four architecture risk scores with rules + optional GPT explain."""
     settings = settings or get_settings()
+    if entities is None:
+        try:
+            from indusradar.config_loader import load_watchlist
+
+            entities = [e for e in load_watchlist(settings.watchlist_path).entities if e.enabled]
+        except Exception:  # noqa: BLE001
+            entities = []
     out: dict[str, Any] = {}
     for key in RISK_KEYS:
         result = score_risk(session, rows, key, as_of=as_of)
         result = explain_risk_score(
             session, result, settings=settings, use_llm=use_llm
         )
-        out[DAILY_LABELS[key]] = result.as_slot()
+        slot = result.as_slot()
+        out[DAILY_LABELS[key]] = enrich_risk_slot(
+            session, rows, key, slot, as_of=as_of, entities=entities
+        )
     out["说明"] = (
         f"四类风险按 {RULE_VERSION}：Python 特征 + Jev 分类/维度（若有）→ "
         "固定权重合成 0–10；无证据或宏观点不足 → NOT_AVAILABLE。"
-        "GPT 仅解释已评分且有 evidence 的项，不改写分数。"
+        "分数不是真实概率。GPT 仅解释已评分且有 evidence 的项，不改写分数。"
         f"权重 P={W_PROBABILITY} I={W_IMPACT}。"
     )
+    out["标题说明"] = "宏观环境、地缘风险与组合影响"
     out["_policy"] = {
         "rule_version": RULE_VERSION,
         "soft_llm_locked_fields": [
@@ -987,9 +1170,12 @@ def build_daily_risk_section(
             "probability_score",
             "impact_score",
             "score_status",
+            "score_change",
             "evidence_refs",
             "features",
             "jev_classifications",
+            "transmission_mechanism",
+            "portfolio_exposure",
         ],
     }
     return out
